@@ -6,6 +6,8 @@ import { bearerKey, hashKey, ipAllowed, normaliseIp, sameHash } from "./keys";
 import { accessLabel } from "./scopes";
 import { findKeyByHash, insertLog, touchKey, type LogEntry } from "./repo";
 import type { AgentApiKey } from "@/lib/models";
+import { baseUrl } from "@/lib/base-url";
+import { IRIS } from "@/lib/iris/persona";
 
 /**
  * The ATLAS Agent API request handler (docs/AGENT-API.md, spec
@@ -22,6 +24,7 @@ import type { AgentApiKey } from "@/lib/models";
 export const SPEC = "atlas-agent-api/1";
 export const PROJECT_NAME = "Atlas Web Insight";
 const USER_HEADER = "x-intelligenceos-user";
+const TZ_HEADER = "x-intelligenceos-timezone";
 
 export interface HandlerResult {
   status: number;
@@ -150,6 +153,13 @@ export async function handleAgentRequest(req: Request, segs: string[], method: s
         spec: SPEC,
         project: { name: PROJECT_NAME, version: "1.0" },
         key: { name: key.name, access: accessLabel(key.scopes), expiresAt: key.expiresAt ?? null },
+        agent: {
+          name: IRIS.name,
+          meaning: IRIS.meaning,
+          role: IRIS.role,
+          color: IRIS.color,
+          avatarUrl: `${baseUrl(req)}${IRIS.avatar}`,
+        },
         actions: actions.map(publicAction),
       },
     };
@@ -196,7 +206,14 @@ export async function handleAgentRequest(req: Request, segs: string[], method: s
     const queryParams = Object.fromEntries(url.searchParams);
 
     try {
-      const data = await action.run({ path: pathParams, query: queryParams, user });
+      const data = await action.run({
+        path: pathParams,
+        query: queryParams,
+        user,
+        scopes: key.scopes,
+        origin: baseUrl(req),
+        timeZone: headerSafe(req.headers.get(TZ_HEADER)),
+      });
       await log(200, { keyId: key.id, userEmail, action: action.id });
       return { status: 200, body: data };
     } catch (err) {

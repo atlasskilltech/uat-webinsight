@@ -20,7 +20,8 @@ export const SCOPES: ScopeDef[] = [
   {
     id: "overview.read",
     label: "Executive overview",
-    description: "Top-line KPIs: open tasks, priority issues, upcoming deadlines, site up/down and the latest data date.",
+    description:
+      "Top-line KPIs: open tasks, priority issues, upcoming deadlines, site up/down and the latest data date. Also lets IntelligenceOS use IRIS, Web Insight's agent (ask, brain, memory, activity) — limited to the other areas ticked here.",
   },
   {
     id: "work.read",

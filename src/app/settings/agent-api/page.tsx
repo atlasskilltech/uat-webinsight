@@ -9,6 +9,19 @@ import { baseUrl } from "@/lib/base-url";
 import { listKeys, listLog } from "@/lib/agent-api/repo";
 import { SCOPES } from "@/lib/agent-api/scopes";
 import { AgentApiClient } from "./agent-api-client";
+import { IrisAvatar } from "@/components/iris-avatar";
+import { IRIS } from "@/lib/iris/persona";
+
+/** IRIS, the agent IntelligenceOS talks to through this API. */
+function IrisLine() {
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs">
+      <span className="font-semibold" style={{ color: IRIS.color }}>{IRIS.name}</span>
+      <span className="text-muted">{IRIS.meaning}</span>
+      <span className="text-muted-2">· {IRIS.role}</span>
+    </span>
+  );
+}
 
 export const metadata: Metadata = { title: "Agent API (IntelligenceOS)" };
 export const dynamic = "force-dynamic";
@@ -19,7 +32,11 @@ export default async function AgentApiPage() {
   if (current.role !== "admin") {
     return (
       <div>
-        <PageHeader title="Agent API (IntelligenceOS)" description="Connect this workspace to the ATLAS IntelligenceOS super agent." />
+        <PageHeader
+          title="Agent API (IntelligenceOS)"
+          icon={<IrisAvatar size={44} />}
+          description={<>Connect this workspace to the ATLAS IntelligenceOS super agent. <IrisLine /></>}
+        />
         <Card>
           <CardContent className="flex items-center gap-3 py-8 text-sm text-foreground">
             <ShieldAlert className="h-5 w-5 text-danger" />
@@ -58,7 +75,15 @@ export default async function AgentApiPage() {
     <div>
       <PageHeader
         title="Agent API (IntelligenceOS)"
-        description="Generate a key so the ATLAS IntelligenceOS super agent (and its voice assistant) can securely read this workspace's data."
+        icon={<IrisAvatar size={44} />}
+        description={
+          <>
+            Generate a key so the ATLAS IntelligenceOS super agent (and its voice assistant) can securely read this
+            workspace&apos;s data through {IRIS.name}, Web Insight&apos;s own agent (ask_iris, iris_brain, iris_memory,
+            iris_activity — granted by &ldquo;Executive overview&rdquo;).
+            <IrisLine />
+          </>
+        }
       />
       <AgentApiClient
         agentApiUrl={agentApiUrl}
