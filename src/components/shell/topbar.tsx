@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, PanelLeftClose, PanelLeft, Search, ChevronRight, Settings, LogOut, Bot } from "lucide-react";
+import { Menu, PanelLeftClose, PanelLeft, Search, ChevronRight, Settings, LogOut } from "lucide-react";
+import { IrisAvatar } from "@/components/iris-avatar";
+import { IRIS } from "@/lib/iris/persona";
 import { activeNavItem } from "@/lib/nav";
 import { ThemeToggle } from "./theme-toggle";
 import { CommandPalette } from "./command-palette";
@@ -94,10 +96,10 @@ export function Topbar({
         <button
           onClick={() => window.dispatchEvent(new Event(OPEN_EVENT))}
           className="flex items-center gap-2 rounded-lg bg-gradient-to-br from-accent to-accent-hover px-3 py-1.5 text-sm font-medium text-accent-foreground shadow-sm hover:opacity-90 focus-ring"
-          title="Ask the Web Insight Agent"
+          title={`Ask ${IRIS.name}, Web Insight's agent`}
         >
-          <Bot className="h-4 w-4" />
-          <span className="hidden sm:inline">Ask Agent</span>
+          <IrisAvatar size={18} />
+          <span className="hidden sm:inline">Ask {IRIS.name}</span>
         </button>
         <button
           onClick={() => setPaletteOpen(true)}

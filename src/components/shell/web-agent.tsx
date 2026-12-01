@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, X, Send, Mic, MicOff, Volume2, VolumeX, Sparkles, GripVertical, Check } from "lucide-react";
+import { X, Send, Mic, MicOff, Volume2, VolumeX, GripVertical, Check } from "lucide-react";
+import { IrisAvatar } from "@/components/iris-avatar";
+import { IRIS } from "@/lib/iris/persona";
 import { cn } from "@/lib/utils";
 import { useDictation, useSpeech } from "@/lib/invoice/use-voice";
 import { sendWebAgentMessage, confirmWebAgentAction } from "@/lib/web-agent/action";
@@ -296,10 +298,10 @@ export function WebAgent() {
           onPointerDown={onLauncherDown}
           style={anchoredStyle(launcherPos)}
           className="fixed z-[95] flex h-14 w-14 touch-none items-center justify-center rounded-full bg-gradient-to-br from-accent to-accent-hover text-accent-foreground shadow-xl transition-transform hover:scale-105 focus-ring"
-          aria-label="Web Insight Agent — tap to open, drag to move"
-          title="Tap to ask · drag to move"
+          aria-label={`${IRIS.name}, Web Insight's agent — tap to open, drag to move`}
+          title={`Ask ${IRIS.name} · drag to move`}
         >
-          <Bot className="h-6 w-6" />
+          <IrisAvatar size={48} />
         </button>
       )}
 
@@ -308,7 +310,7 @@ export function WebAgent() {
           ref={panelRef}
           style={panelStyle}
           role="dialog"
-          aria-label="Web Insight Agent"
+          aria-label={`${IRIS.name}, Web Insight's agent`}
           className="fixed z-[95] flex h-[min(42rem,calc(100dvh-2.5rem))] max-h-[calc(100dvh-2.5rem)] w-[26rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl sm:w-[30rem]"
         >
           {/* Header (drag handle) */}
@@ -318,10 +320,10 @@ export function WebAgent() {
           >
             <span className="flex items-center gap-2.5">
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20">
-                <Bot className="h-4.5 w-4.5" />
+                <IrisAvatar size={30} />
               </span>
               <span className="leading-tight">
-                <span className="block text-sm font-semibold">Web Insight Agent</span>
+                <span className="block text-sm font-semibold" title={IRIS.meaning}>{IRIS.name} · {IRIS.role}</span>
                 <span className="flex items-center gap-1.5 text-[11px] text-white/80">
                   <span className={cn("inline-block h-1.5 w-1.5 rounded-full", dotColor[voiceState], voiceState === "listening" && "animate-pulse motion-reduce:animate-none")} aria-hidden="true" />
                   {STATE_LABEL[voiceState]}
@@ -353,10 +355,9 @@ export function WebAgent() {
           <div role="log" aria-live="polite" className="flex-1 space-y-3 overflow-y-auto bg-surface-2/40 p-4">
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center">
-                <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-accent-soft-foreground">
-                  <Sparkles className="h-7 w-7" />
-                </span>
-                <p className="text-sm font-semibold text-foreground">How can I help?</p>
+                <IrisAvatar size={56} className="mb-3" />
+                <p className="text-sm font-semibold text-foreground">I&apos;m {IRIS.name}. How can I help?</p>
+                <p className="text-[11px] text-muted-2">{IRIS.meaning}</p>
                 <p className="mt-1 max-w-xs text-xs text-muted">
                   I can answer about SEO, tasks, issues, servers, competitors, reports and invoices — and create tasks, log
                   work, record issues, run audits or take you to any page.
@@ -378,9 +379,7 @@ export function WebAgent() {
               messages.map((m) => (
                 <div key={m.id} className={cn("flex items-end gap-2", m.role === "user" ? "justify-end" : "justify-start")}>
                   {m.role === "assistant" && (
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-soft-foreground">
-                      <Bot className="h-3.5 w-3.5" />
-                    </span>
+                    <IrisAvatar size={24} />
                   )}
                   <div
                     className={cn(
@@ -421,7 +420,7 @@ export function WebAgent() {
 
             {pending && (
               <div className="flex items-center gap-2 text-xs text-muted">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent-soft text-accent-soft-foreground"><Bot className="h-3.5 w-3.5" /></span>
+                <IrisAvatar size={24} />
                 <span className="inline-flex gap-1">
                   <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-2 [animation-delay:-0.2s] motion-reduce:animate-none" />
                   <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-2 [animation-delay:-0.1s] motion-reduce:animate-none" />

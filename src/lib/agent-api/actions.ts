@@ -35,6 +35,7 @@ import {
 } from "./common";
 import { SCOPE_MAP } from "./scopes";
 import { INVOICE_ACTIONS } from "./invoice-actions";
+import { IRIS_ACTIONS } from "./iris-actions";
 
 /**
  * Catalogue of READ-ONLY actions this project exposes to IntelligenceOS.
@@ -60,6 +61,12 @@ export interface ActionContext {
   path: Record<string, string>;
   query: Record<string, string>;
   user: AgentUser | null;
+  /** The calling key's scopes (the IRIS actions narrow their answer to them). */
+  scopes?: string[];
+  /** This app's public origin, for absolute links (e.g. the IRIS avatar). */
+  origin?: string | null;
+  /** The acting person's IANA zone (X-IntelligenceOS-Timezone), if sent. */
+  timeZone?: string | null;
 }
 
 export interface Action {
@@ -582,6 +589,9 @@ export const ACTIONS: Action[] = [
 
   // ─── Invoice Agent (finance) ─────────────────────────────────────
   ...INVOICE_ACTIONS,
+
+  // ─── IRIS, Web Insight's portal agent (ask / brain / memory / activity) ──
+  ...IRIS_ACTIONS,
 ];
 
 // ─── Access + manifest helpers ───────────────────────────────────

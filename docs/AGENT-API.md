@@ -41,7 +41,7 @@ only*. Individual areas:
 
 | Scope | Area | Reads |
 |---|---|---|
-| `overview.read` | Executive overview | Open/in-progress/done task counts, priority issues, sites up/down, latest data date. |
+| `overview.read` | Executive overview + IRIS | Open/in-progress/done task counts, priority issues, sites up/down, latest data date; and the IRIS actions (see below), limited to the other areas ticked. |
 | `work.read` | Work & tasks | Tasks, their activity timeline, and the daily work log. |
 | `seo.read` | SEO & analytics | Search Console + GA4 totals, trends, top pages and top queries. |
 | `inspector.read` | Page audits | Page Inspector audits and their rules-based findings. |
@@ -100,6 +100,52 @@ curl -s "https://<host>/api/agent-api/tasks?status=in_progress&limit=20" \
 
 ---
 
+## IRIS — Web Insight's portal agent
+
+IntelligenceOS knows each ATLAS portal by its agent. Web Insight's is **IRIS**
+(*Insight, Reporting & Intelligence Scout*, "Web Analyst · Web Insight",
+`#0891b2`; avatar `public/agents/iris.svg`, the approved art copied
+byte-for-byte — never redraw it). The manifest carries an `agent` block
+`{ name, meaning, role, color, avatarUrl }` and four read actions, all `GET`,
+risk `read`, behind **`overview.read`**. Each answer is narrowed further to the
+areas the key's other scopes (and the acting user) allow — `overview.read`
+alone never reveals an area's data.
+
+| Action | Path | Answer |
+|---|---|---|
+| `iris_brain` | `/iris/brain` | `{ agent, portal, version, builtAt, stale, building, nextRebuildAfter, scope: { areas, actingAs }, volumes, observations: [{ id, area, severity, title, count, question, fix, link }], gaps: [{ area, error }], note }` — overdue / blocked tasks, critical & high issues, sites down, SSL expiring, SEO / GA4 drops ≥ 20 % vs the previous 28 days, weekly report due, overdue invoices. Cached in memory per key + user, rebuilt at most once per 5 min. |
+| `iris_memory` | `/iris/memory` (`refresh=1`) | `{ agent, portal, version, builtAt, scope, status: { builtAt, building, version, collections, gaps, state }, tables: [{ table, schema, area, purpose, rows, sampled, newest, oldest, columns: [{ name, type, fill, personal?, top? }], relations: [{ column, to, declared }], secretColumnsSkipped, restricted? }], gaps: [{ table, error }], orgRules: [], note }` |
+| `iris_activity` | `/iris/activity` (`since`, `limit`) | `{ persona, status: { state, workingNow, waitingConfirmations, lastActivityAt }, today: { asks, proposals, actions, missions, failures }, recent: [{ id, kind, state, title, ref, count, durationMs, actorRole, startedAt, endedAt, link }], sources, gaps }` |
+| `ask_iris` | `/iris/ask` (`question` required; `q` / `prompt` / `message` also accepted; `tz`) | `{ agent, answer, mode: "ai" \| "brief", toolsUsed, basedOn: { brainBuiltAt, observations, areas }, readOnly: true, note?, answeredAt }` |
+
+- **Memory** is a read-only scan of the app database (and the Invoice Agent
+  database when it is separate): `information_schema`, ≤ 200-row samples
+  ordered by primary key, 5 s per statement, a 60 s total budget
+  (`IRIS_MEMORY_BUDGET_MS`) with resume, a short pause between tables, failures
+  recorded as gaps. Redaction follows the ATLAS memory spec (Amendment 1 + 2,
+  token-based): secret columns are never selected, personal columns are reduced
+  to "has a value" inside MySQL, sampled values pass the value filter, and
+  web-session / auth-token tables keep only a row estimate. No table is
+  written: the scan is cached **in memory** (the app has no key-value settings
+  table), built on first read, refreshed in the background after 24 h or on
+  `refresh=1`, single-flight per process (the app runs as one instance).
+- **Activity** is derived — no new table — from `AgentApiLog` (IntelligenceOS
+  calls; manifest and activity polls are hidden), the Invoice Agent's
+  `agent_runs` / `agent_approvals` (with `invoices.read`; pending approvals are
+  the org-wide `waitingConfirmations` count), and an in-process ring for in-app
+  asks, brain rebuilds and memory scans. Titles never carry the question or
+  personal values. A non-admin acting user sees only their own rows.
+- **Ask** uses the same LLM settings as the in-app agent (`AI_API_KEY`, optional
+  `AI_PROVIDER` / `AI_MODEL`) with read-only tools over the same read catalogue,
+  narrowed to the key's scopes and run as the acting user — no write or
+  navigate tools. Without an LLM (or if it fails) it answers deterministically
+  from the brain (`mode: "brief"`) and says so in `note`; it never invents a
+  figure. Personal contact details are scrubbed from the answer.
+- In the app, the floating assistant and the topbar button present IRIS (name +
+  avatar), and Settings → Agent API shows IRIS in its header.
+
+---
+
 ## Where it lives in the code
 
 | File | Role |
@@ -108,6 +154,8 @@ curl -s "https://<host>/api/agent-api/tasks?status=in_progress&limit=20" \
 | `src/lib/agent-api/scopes.ts` | The read-scope catalogue and presets. |
 | `src/lib/agent-api/repo.ts` | `AgentApiKey` / `AgentApiLog` persistence. |
 | `src/lib/agent-api/actions.ts` | The read-only action catalogue + handlers. |
+| `src/lib/agent-api/iris-actions.ts` | `ask_iris`, `iris_brain`, `iris_memory`, `iris_activity`. |
+| `src/lib/iris/` | IRIS persona, redaction, brain, memory scan, activity and ask (`*-core.ts` are pure and unit-tested in `test/iris.test.ts`). |
 | `src/lib/agent-api/handler.ts` | Auth, manifest, routing, logging. |
 | `src/app/api/agent-api/[[...path]]/route.ts` | The HTTP endpoint. |
 | `src/app/settings/agent-api/` | Admin UI to generate/revoke keys. |

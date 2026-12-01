@@ -4,6 +4,7 @@
 import { requireUser, isAuthError } from "@/lib/auth/guard";
 import { runWebAgent, executeConfirmedAction, type WebAgentResult, type WebAgentHistoryMsg } from "./orchestrator";
 import type { AgentUser } from "@/lib/agent-api/common";
+import { record } from "@/lib/iris/activity";
 
 function agentUserFrom(u: { email: string; name: string; role: string; accessScope: string }): AgentUser {
   return {
@@ -29,7 +30,18 @@ export async function sendWebAgentMessage(input: {
     const text = (input.message ?? "").trim();
     if (!text) return { ok: false, error: "Empty message.", assistantText: "" };
     const history = Array.isArray(input.history) ? input.history.slice(-10) : [];
-    return await runWebAgent({ user, history, message: text.slice(0, 4000) });
+    const started = Date.now();
+    const result = await runWebAgent({ user, history, message: text.slice(0, 4000) });
+    // IRIS activity feed (no question text, only the asker's role).
+    record({
+      kind: "ask",
+      state: result.ok ? "done" : "failed",
+      title: result.ok ? (result.confirm ? "IRIS prepared an action for confirmation" : "IRIS answered a question in Web Insight") : "IRIS could not answer a question",
+      durationMs: Date.now() - started,
+      actorRole: user.role === "admin" ? "an admin" : "a team member",
+      actorEmail: user.email,
+    });
+    return result;
   } catch (e) {
     const msg = isAuthError(e) ? e.message : e instanceof Error ? e.message : "Failed.";
     return { ok: false, error: msg, assistantText: "" };

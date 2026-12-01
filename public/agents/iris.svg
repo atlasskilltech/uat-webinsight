@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="IRIS">
+<defs><radialGradient id="bg-iris" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#67e8f9"/><stop offset="1" stop-color="#0891b2"/></radialGradient><clipPath id="c-iris"><circle cx="64" cy="64" r="62"/></clipPath></defs>
+<circle cx="64" cy="64" r="62" fill="url(#bg-iris)"/>
+<g clip-path="url(#c-iris)">
+<path d="M38 60c-4 26 2 44 8 52h36c6-8 12-26 8-52z" fill="#3b2314"/>
+<path d="M22 128c2-22 18-34 42-34s40 12 42 34z" fill="#155e75"/>
+<rect x="57" y="82" width="14" height="14" rx="5" fill="#e0ac85"/>
+<ellipse cx="64" cy="64" rx="21" ry="24" fill="#e0ac85"/>
+<ellipse cx="43" cy="66" rx="3.5" ry="5" fill="#e0ac85"/><ellipse cx="85" cy="66" rx="3.5" ry="5" fill="#e0ac85"/>
+<path d="M40 64c-3-22 9-34 24-34s27 12 24 34c-2-10-8-16-14-18-6 6-18 9-30 8-2 3-3 6-4 10z" fill="#3b2314"/>
+<circle cx="56" cy="64" r="2.6" fill="#1f2937"/><circle cx="72" cy="64" r="2.6" fill="#1f2937"/>
+<path d="M52 57q4-3 8 0M68 57q4-3 8 0" stroke="#3b2314" stroke-width="2" fill="none" stroke-linecap="round"/>
+<path d="M58 76q6 5 12 0" stroke="#be123c" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+<circle cx="51" cy="72" r="3" fill="#f87171" opacity=".3"/><circle cx="77" cy="72" r="3" fill="#f87171" opacity=".3"/>
+<circle cx="64" cy="100" r="2.5" fill="#67e8f9"/>
+<circle cx="88" cy="108" r="9" fill="#ecfeff" fill-opacity=".85" stroke="#0f172a" stroke-width="3"/><path d="M94.5 114.5l8 8" stroke="#0f172a" stroke-width="4" stroke-linecap="round"/>
+<path d="M83 111l3-4 3 2 4-5" fill="none" stroke="#0891b2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</g></svg>

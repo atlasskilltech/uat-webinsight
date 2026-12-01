@@ -7,6 +7,7 @@ import { createTask, addWorkLog } from "@/app/work/actions";
 import { createIssue } from "@/app/issues/actions";
 import { runAudit } from "@/app/inspector/actions";
 import { idleState } from "@/lib/form-state";
+import { IRIS_ACTION_ID_SET } from "@/lib/iris/persona";
 
 /** Build a FormData from a flat object, skipping empty values. */
 function formData(obj: Record<string, unknown>): FormData {
@@ -108,6 +109,28 @@ function splitArgs(action: Action, args: Record<string, unknown>): { path: Recor
 }
 
 /**
+ * Read tools over the Agent API read catalogue: every read action `scopes`
+ * allow for `user`, named `read_<action id>`. The IRIS persona actions
+ * (ask_iris, iris_brain, …) are excluded — they are the agent's own surface,
+ * not data tools (and asking IRIS from inside IRIS would recurse).
+ * `runUser` is who the action runs as (null = unscoped, e.g. full-access staff).
+ * Shared by the in-app agent and IRIS's `ask_iris`.
+ */
+export function readToolsFor(user: AgentUser | null, scopes: string[], runUser: AgentUser | null): WebAgentTool[] {
+  const reads = allowedActions(scopes, user).filter((a) => !IRIS_ACTION_ID_SET.has(a.id));
+  return reads.map((action) => ({
+    name: `read_${action.id}`,
+    description: action.description,
+    inputSchema: actionInputSchema(action),
+    run: async (args) => {
+      const { path, query } = splitArgs(action, args);
+      const data = await action.run({ path, query, user: runUser, scopes });
+      return { data };
+    },
+  }));
+}
+
+/**
  * The tools this user's agent can use: every read action their access allows,
  * plus a navigate tool. Read-tool names are prefixed `read_` so they never
  * collide with the navigate tool and read clearly in the transcript.
@@ -117,18 +140,7 @@ export function toolsFor(user: AgentUser): WebAgentTool[] {
   // their reads are UNSCOPED (all organisations' invoices, etc.) — pass no user
   // to the action. An invoice-only user stays scoped to their own organisations.
   const runUser = user.accessScope === "full" ? null : user;
-
-  const reads = allowedActions(SCOPE_IDS, user); // ACTIONS filtered by scope + access
-  const readTools: WebAgentTool[] = reads.map((action) => ({
-    name: `read_${action.id}`,
-    description: action.description,
-    inputSchema: actionInputSchema(action),
-    run: async (args) => {
-      const { path, query } = splitArgs(action, args);
-      const data = await action.run({ path, query, user: runUser });
-      return { data };
-    },
-  }));
+  const readTools = readToolsFor(user, SCOPE_IDS, runUser); // ACTIONS filtered by scope + access
 
   const routeKeys = allowedRouteKeys(user);
   const navTool: WebAgentTool = {
