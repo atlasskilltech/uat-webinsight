@@ -35,7 +35,8 @@ export function accessScopeLabel(scope: string): string {
  * assistant's actions) plus the public login page. Sign-out goes through
  * /api/auth/* which is always allowed.
  */
-const INVOICE_ONLY_ALLOWED_PREFIXES = ["/invoices", "/login"] as const;
+// /connect-ai: every user manages their OWN MCP token (tools stay access-scoped).
+const INVOICE_ONLY_ALLOWED_PREFIXES = ["/invoices", "/login", "/connect-ai"] as const;
 
 /** Whether a path is reachable under the given scope (segment-boundary match). */
 export function isPathAllowedForScope(scope: AccessScope, pathname: string): boolean {

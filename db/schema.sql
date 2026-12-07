@@ -547,3 +547,66 @@ CREATE TABLE IF NOT EXISTS `AgentApiLog` (
     INDEX `AgentApiLog_keyId_idx`(`keyId`, `at`),
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- ===========================================================================
+-- IRIS — ATLAS Agent Standard v1 (docs/ATLAS_AGENT_STANDARD.md,
+-- docs/AGENT_STANDARD_CONFORMANCE.md). Additive tables, applied by
+-- `npm run db:init` (idempotent). See src/lib/web-agent/* and src/lib/mcp/*.
+-- ===========================================================================
+
+-- Action ledger (§4): every change IRIS prepares is a row here first. Confirm
+-- claims the row atomically (proposed → running) and runs the STORED args.
+CREATE TABLE IF NOT EXISTS `IrisAgentAction` (
+    `id` VARCHAR(40) NOT NULL,
+    `requesterEmail` VARCHAR(191) NOT NULL,
+    `tool` VARCHAR(80) NOT NULL,
+    `argsJson` LONGTEXT NOT NULL,
+    `summary` VARCHAR(500) NOT NULL,
+    -- proposed | running | done | failed | cancelled
+    `status` VARCHAR(16) NOT NULL DEFAULT 'proposed',
+    -- app | voice | mcp
+    `source` VARCHAR(16) NOT NULL DEFAULT 'app',
+    `resultMessage` VARCHAR(500) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `expiresAt` DATETIME(3) NOT NULL,
+    `decidedAt` DATETIME(3) NULL,
+    INDEX `IrisAgentAction_requester_idx`(`requesterEmail`, `status`, `createdAt`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- Per-user daily question counter (§9 per-role daily limits).
+CREATE TABLE IF NOT EXISTS `IrisUsage` (
+    `userEmail` VARCHAR(191) NOT NULL,
+    `day` DATE NOT NULL,
+    `questions` INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (`userEmail`, `day`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- MCP personal access tokens (§5): one per user, only the SHA-256 hash stored.
+CREATE TABLE IF NOT EXISTS `IrisMcpToken` (
+    `id` VARCHAR(40) NOT NULL,
+    `userEmail` VARCHAR(191) NOT NULL,
+    `tokenHash` CHAR(64) NOT NULL,
+    `tokenLast4` VARCHAR(8) NOT NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `lastUsedAt` DATETIME(3) NULL,
+    `revokedAt` DATETIME(3) NULL,
+    UNIQUE INDEX `IrisMcpToken_hash_key`(`tokenHash`),
+    INDEX `IrisMcpToken_user_idx`(`userEmail`, `revokedAt`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- One row per MCP call (who, which method/tool, outcome, duration).
+CREATE TABLE IF NOT EXISTS `IrisMcpLog` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `userEmail` VARCHAR(191) NULL,
+    `method` VARCHAR(80) NULL,
+    `tool` VARCHAR(120) NULL,
+    `ok` BOOLEAN NOT NULL DEFAULT true,
+    `ms` INTEGER NULL,
+    `error` VARCHAR(255) NULL,
+    INDEX `IrisMcpLog_at_idx`(`at`),
+    INDEX `IrisMcpLog_user_idx`(`userEmail`, `at`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

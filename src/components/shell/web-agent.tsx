@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { X, Send, Mic, MicOff, Volume2, VolumeX, GripVertical, Check } from "lucide-react";
+import { X, Send, Mic, MicOff, Volume2, Keyboard, GripVertical, Check, Download, MessageSquare, Bot } from "lucide-react";
 import { IrisAvatar } from "@/components/iris-avatar";
 import { IRIS } from "@/lib/iris/persona";
 import { cn } from "@/lib/utils";
 import { useDictation, useSpeech } from "@/lib/invoice/use-voice";
-import { sendWebAgentMessage, confirmWebAgentAction } from "@/lib/web-agent/action";
+import { sendWebAgentMessage, confirmWebAgentAction, cancelWebAgentAction, irisNoticed } from "@/lib/web-agent/action";
+import type { AgentTable } from "@/lib/web-agent/database";
+import { type AgentMode, normalizeMode } from "@/lib/web-agent/modes";
+import { toCsv, downloadCsv } from "@/lib/csv-export";
 import {
   SVAP_LOCALES,
   SVAP_DEFAULT_LOCALE,
@@ -20,12 +23,60 @@ import {
 import { applyTtsLexicon } from "@/lib/web-agent/vocabulary";
 import { type Anchored, DEFAULT_POS, anchoredStyle, toAnchored, clampAnchored, isAnchored } from "@/lib/web-agent/anchor";
 
-interface Msg { id: string; role: "user" | "assistant"; content: string }
+interface Msg { id: string; role: "user" | "assistant"; content: string; tables?: AgentTable[]; needsAgent?: string; askedAgain?: string }
+
+/** Text = replies are read silently, the mic only dictates. Talk = every answer is spoken and the mic re-opens. */
+type VoiceMode = "text" | "talk";
+const TABLE_ROWS_SHOWN = 200;
+
+function DataTable({ t }: { t: AgentTable }) {
+  const shown = t.rows.slice(0, TABLE_ROWS_SHOWN);
+  return (
+    <div className="mt-2 rounded-lg border border-border bg-surface">
+      <div className="flex items-center justify-between gap-2 border-b border-border px-2.5 py-1.5 text-[11px] text-muted">
+        <span className="font-medium text-foreground">{t.title} · {t.rows.length} row{t.rows.length === 1 ? "" : "s"}</span>
+        <button
+          type="button"
+          onClick={() => downloadCsv(`${t.title.replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "iris"}.csv`, toCsv(t.columns, t.rows.map((r) => t.columns.map((c) => (r[c] !== null && typeof r[c] === "object" ? JSON.stringify(r[c]) : r[c])))))}
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface-hover"
+          aria-label={`Download ${t.title} as CSV`}
+        >
+          <Download className="h-3 w-3" /> CSV
+        </button>
+      </div>
+      <div className="max-h-64 overflow-auto">
+        <table className="w-full text-[11px]">
+          <thead className="sticky top-0 bg-surface-2">
+            <tr>{t.columns.map((c) => <th key={c} className="px-2 py-1 text-left font-medium text-muted">{c}</th>)}</tr>
+          </thead>
+          <tbody>
+            {shown.map((r, i) => (
+              <tr key={i} className="border-t border-border align-top">
+                {t.columns.map((c) => {
+                  const v = r[c];
+                  return <td key={c} className="whitespace-normal break-words px-2 py-1">{v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v)}</td>;
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {(t.rows.length > TABLE_ROWS_SHOWN || t.note) && (
+        <p className="border-t border-border px-2.5 py-1 text-[11px] text-muted">
+          {t.rows.length > TABLE_ROWS_SHOWN ? `Showing ${TABLE_ROWS_SHOWN} of ${t.rows.length} rows here — the CSV has all of them. ` : ""}
+          {t.note ?? ""}
+        </p>
+      )}
+    </div>
+  );
+}
 
 const STORAGE_KEY = "web-insight-agent-chat";
 const POS_KEY = "web-insight-agent-pos";
 const LAUNCHER_KEY = "web-insight-agent-launcher-pos";
 const LOCALE_KEY = "web-insight-agent-locale";
+const MODE_KEY = "web-insight-agent-mode";
+const VOICE_KEY = "web-insight-agent-voice";
 /** Other components (e.g. the topbar "Ask Agent" button) open the widget via this event. */
 export const OPEN_EVENT = "web-agent:open";
 
@@ -51,7 +102,7 @@ function clampToView(a: Anchored, el: HTMLElement | null): Anchored {
   return clampAnchored(a, el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight);
 }
 
-export function WebAgent() {
+export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; canAgent?: boolean } = {}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Msg[]>([]);
@@ -61,13 +112,31 @@ export function WebAgent() {
   const [launcherPos, setLauncherPos] = useState<Anchored>(DEFAULT_POS); // launcher, edge-anchored
   const [locale, setLocale] = useState<string>(SVAP_DEFAULT_LOCALE);
   const [confirmReq, setConfirmReq] = useState<PendingConfirm | null>(null);
+  // Standard §1: Chat (read-only) | Agent, remembered per user on this device.
+  const [mode, setMode] = useState<AgentMode>(canAgent ? "agent" : "chat");
+  // Standard §2: Text | Talk, remembered per user on this device.
+  const [voiceMode, setVoiceMode] = useState<VoiceMode>("text");
+  const [hint, setHint] = useState<string | null>(null);
+  const [noticed, setNoticed] = useState<Array<{ title: string; severity: string; question: string }> | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ dx: number; dy: number } | null>(null);
   const ldrag = useRef<{ sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
 
-  const tts = useSpeech({ locale, rate: 1, transform: applyTtsLexicon });
+  const tts = useSpeech({ locale, rate: 1, transform: applyTtsLexicon, onEnd: () => afterSpeakingRef.current() });
+  // Talk mode: when IRIS finishes speaking, listen again (and end the voice
+  // conversation after SVAP.sessionIdleMs of silence).
+  const afterSpeakingRef = useRef<() => void>(() => {});
+  afterSpeakingRef.current = () => {
+    if (voiceModeRef.current !== "talk" || !openRef.current) return;
+    if (!micRef.current.listening) micRef.current.start();
+    else micRef.current.rearm();
+  };
+  const voiceModeRef = useRef<VoiceMode>(voiceMode);
+  voiceModeRef.current = voiceMode;
+  const openRef = useRef(open);
+  openRef.current = open;
   // Refs so the voice callbacks (registered once) always see current state.
   const speakingRef = useRef(false);
   speakingRef.current = tts.speaking;
@@ -91,14 +160,17 @@ export function WebAgent() {
       else speakAndLog(`Please say "yes" to ${pc.summary.replace(/\.$/, "")} or "no" to cancel.`, false);
       return;
     }
-    send(t);
+    send(t, { voice: true });
   }
 
   const mic = useDictation({
     onFinal: (t) => handleVoiceFinal(t),
+    // Low confidence: put it in the box for the person to check — never sent as heard.
+    onLowConfidence: (t) => { if (speakingRef.current) { tts.stop(); return; } setInput(t); setHint("I wasn't sure I heard that right — check the text and press Enter."); },
+    onUnavailable: (reason) => setHint(reason),
     onSpeechStart: () => { if (speakingRef.current) tts.stop(); }, // §7 barge-in
     // §16: no speech after activation — the hook stops; show a short hint.
-    onNoSpeech: () => setMessages((m) => [...m, { id: `h-${Date.now()}`, role: "assistant", content: "Didn't catch that — press Space or tap the mic to try again." }]),
+    onNoSpeech: () => setHint("Voice paused — press Space or tap the mic to talk again."),
     locale,
   });
   const micRef = useRef(mic);
@@ -110,6 +182,13 @@ export function WebAgent() {
     window.addEventListener(OPEN_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_EVENT, onOpen);
   }, []);
+
+  // Standard §6 "What I noticed": fetched once, when the panel first opens.
+  useEffect(() => {
+    if (!open || noticed !== null) return;
+    setNoticed([]);
+    irisNoticed().then(setNoticed).catch(() => {});
+  }, [open, noticed]);
 
   // Each page load starts a FRESH chat — the conversation is never restored, so
   // a refresh clears it. (Only the widget position and chosen language persist.)
@@ -123,13 +202,26 @@ export function WebAgent() {
       if (lp) { const v = JSON.parse(lp); if (isAnchored(v)) setLauncherPos(v); }
       const loc = localStorage.getItem(LOCALE_KEY);
       if (isSupportedLocale(loc)) setLocale(loc);
+      const m = localStorage.getItem(`${MODE_KEY}:${userKey}`);
+      if (m) setMode(canAgent ? normalizeMode(m) : "chat");
+      const v = localStorage.getItem(`${VOICE_KEY}:${userKey}`);
+      if (v === "talk" || v === "text") setVoiceMode(v);
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [userKey, canAgent]);
   useEffect(() => {
     try { localStorage.setItem(LOCALE_KEY, locale); } catch { /* ignore */ }
   }, [locale]);
+  useEffect(() => {
+    try { localStorage.setItem(`${MODE_KEY}:${userKey}`, mode); } catch { /* ignore */ }
+  }, [mode, userKey]);
+  useEffect(() => {
+    try { localStorage.setItem(`${VOICE_KEY}:${userKey}`, voiceMode); } catch { /* ignore */ }
+    tts.setEnabled(voiceMode === "talk");
+    if (voiceMode === "text") tts.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceMode, userKey]);
 
   // Keep the widget on-screen through window resize / minimise / maximise /
   // rotate: re-clamp whichever element is mounted (panel when open, else launcher).
@@ -158,7 +250,9 @@ export function WebAgent() {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+      // Space types a space while there is text in the box; in an EMPTY box it talks.
+      const field = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") ? (el as HTMLInputElement) : null;
+      const typing = !!el && ((field !== null && field.value.length > 0) || el.tagName === "SELECT" || el.isContentEditable || (field !== null && field.type !== "text" && field.type !== "search" && field.type !== ""));
       if (e.code === "Space" && !typing && micRef.current.supported) {
         // §5.3/§11 Space is state-aware: speaking → barge-in; listening → send
         // now; idle → start listening.
@@ -175,7 +269,8 @@ export function WebAgent() {
         // most-urgent-first: dismiss confirm → stop speech → stop listening
         if (confirmRef.current) { e.preventDefault(); cancelConfirm(); }
         else if (speakingRef.current) { e.preventDefault(); tts.stop(); }
-        else if (micRef.current.listening) { e.preventDefault(); micRef.current.stop(); }
+        else if (micRef.current.listening) { e.preventDefault(); micRef.current.stop(); setHint(null); }
+        else if (voiceModeRef.current === "talk") { e.preventDefault(); setVoiceMode("text"); } // Esc again ends the voice conversation
       }
     };
     window.addEventListener("keydown", onKey);
@@ -230,9 +325,8 @@ export function WebAgent() {
   };
 
   function toggleVoice() {
-    const turningOn = !micRef.current.listening;
+    setHint(null);
     micRef.current.toggle();
-    if (turningOn && !tts.enabled) tts.setEnabled(true);
   }
 
   /** Append an assistant line and (if TTS on) read it aloud. */
@@ -241,26 +335,40 @@ export function WebAgent() {
     tts.speak(text);
   }
 
-  function send(text?: string) {
+  function send(text?: string, o: { voice?: boolean; mode?: AgentMode } = {}) {
     const msg = (text ?? input).trim();
     if (!msg || pending) return;
     setInput("");
+    setHint(null);
+    if (confirmReq) void cancelWebAgentAction({ id: confirmReq.id });
     setConfirmReq(null);
     const history = messages.map((m) => ({ role: m.role, content: m.content }));
+    const useMode = o.mode ?? mode;
     setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: msg }]);
+    let tz: string | undefined;
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* ignore */ }
     startTransition(async () => {
-      const res = await sendWebAgentMessage({ history, message: msg });
+      const res = await sendWebAgentMessage({ history, message: msg, mode: useMode, tz, voice: !!o.voice });
       const replyText = res.assistantText || res.error || "(no response)";
-      setMessages((m) => [...m, { id: `a-${Date.now()}`, role: "assistant", content: replyText }]);
-      // §8: a consequential action needs an explicit confirm before it runs.
+      setMessages((m) => [...m, { id: `a-${Date.now()}`, role: "assistant", content: replyText, tables: res.tables, needsAgent: res.needsAgent ? msg : undefined }]);
+      // §8: a change needs an explicit confirm before it runs. A VOICE turn is
+      // always read back aloud (even in Text mode) before a "yes" can confirm it.
       if (res.confirm) {
         setConfirmReq(res.confirm);
-        tts.speak(`${res.confirm.summary} Shall I go ahead? Say yes or no.`);
+        tts.speak(`${res.confirm.summary} Shall I go ahead? Say yes or no.`, { force: !!o.voice });
         return;
       }
       tts.speak(replyText);
+      if (voiceModeRef.current !== "talk") micRef.current.rearm();
       if (res.navigate?.path) router.push(res.navigate.path);
     });
+  }
+
+  /** Chat-mode hand-off: switch to Agent mode and ask the same thing again. */
+  function switchToAgentAndAsk(question: string, msgId: string) {
+    setMode("agent");
+    setMessages((m) => m.map((x) => (x.id === msgId ? { ...x, needsAgent: undefined } : x)));
+    send(question, { mode: "agent" });
   }
 
   /** §8: user confirmed — actually run the held-back action. */
@@ -268,7 +376,7 @@ export function WebAgent() {
     if (pending) return;
     setConfirmReq(null);
     startTransition(async () => {
-      const res = await confirmWebAgentAction({ tool: pc.tool, args: pc.args });
+      const res = await confirmWebAgentAction({ id: pc.id });
       const replyText = res.assistantText || res.error || "Done.";
       setMessages((m) => [...m, { id: `a-${Date.now()}`, role: "assistant", content: replyText }]);
       tts.speak(replyText);
@@ -277,6 +385,8 @@ export function WebAgent() {
   }
 
   function cancelConfirm() {
+    const pc = confirmRef.current;
+    if (pc) void cancelWebAgentAction({ id: pc.id });
     setConfirmReq(null);
     speakAndLog("Okay, cancelled — nothing was changed.");
   }
@@ -331,6 +441,30 @@ export function WebAgent() {
               </span>
             </span>
             <span className="flex items-center gap-1">
+              {/* Standard §1: Chat | Agent */}
+              <span role="radiogroup" aria-label="Agent mode" className="mr-1 flex rounded-md bg-white/15 p-0.5 text-[11px]" onPointerDown={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === "chat"}
+                  onClick={() => setMode("chat")}
+                  title="Chat — read-only: answers, reports, explanations"
+                  className={cn("flex items-center gap-1 rounded px-1.5 py-0.5", mode === "chat" ? "bg-white text-accent" : "text-white/90")}
+                >
+                  <MessageSquare className="h-3 w-3" /> Chat
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === "agent"}
+                  disabled={!canAgent}
+                  onClick={() => setMode("agent")}
+                  title={canAgent ? "Agent — may prepare changes; each one waits for your confirmation" : "Changes are switched off for your role (read-only)"}
+                  className={cn("flex items-center gap-1 rounded px-1.5 py-0.5 disabled:opacity-50", mode === "agent" ? "bg-white text-accent" : "text-white/90")}
+                >
+                  <Bot className="h-3 w-3" /> Agent
+                </button>
+              </span>
               {/* §14 locale picker */}
               <select
                 value={locale}
@@ -362,7 +496,26 @@ export function WebAgent() {
                   I can answer about SEO, tasks, issues, servers, competitors, reports and invoices — and create tasks, log
                   work, record issues, run audits or take you to any page.
                 </p>
-                <p className="mt-2 text-[11px] text-muted-2">Press <kbd className="rounded border border-border px-1">Space</kbd> to talk · <kbd className="rounded border border-border px-1">Esc</kbd> to stop</p>
+                <p className="mt-2 text-[11px] text-muted-2">Press <kbd className="rounded border border-border px-1">Space</kbd> to talk · <kbd className="rounded border border-border px-1">Esc</kbd> to stop · {mode === "chat" ? "Chat mode (read-only)" : "Agent mode (changes wait for your confirm)"}</p>
+                {noticed && noticed.length > 0 && (
+                  <div className="mt-4 w-full max-w-sm text-left">
+                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">What I noticed</p>
+                    <ul className="space-y-1">
+                      {noticed.map((o, i) => (
+                        <li key={i}>
+                          <button
+                            type="button"
+                            onClick={() => send(o.question || o.title)}
+                            className="w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-left text-xs text-foreground hover:border-accent"
+                          >
+                            <span className={cn("mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle", o.severity === "high" ? "bg-red-500" : o.severity === "medium" ? "bg-amber-500" : "bg-sky-500")} aria-hidden="true" />
+                            {o.title}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   {SUGGESTIONS.map((s) => (
                     <button
@@ -388,6 +541,17 @@ export function WebAgent() {
                     )}
                   >
                     <p className="whitespace-pre-wrap leading-relaxed">{m.content}</p>
+                    {m.tables?.map((t, i) => <DataTable key={i} t={t} />)}
+                    {m.needsAgent && canAgent && (
+                      <button
+                        type="button"
+                        onClick={() => switchToAgentAndAsk(m.needsAgent!, m.id)}
+                        disabled={pending}
+                        className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground disabled:opacity-50"
+                      >
+                        <Bot className="h-3.5 w-3.5" /> Switch to Agent mode and do it
+                      </button>
+                    )}
                   </div>
                 </div>
               ))
@@ -428,6 +592,7 @@ export function WebAgent() {
                 </span>
               </div>
             )}
+            {hint && !mic.listening && <p className="text-center text-[11px] text-muted">{hint}</p>}
             {mic.listening && (
               <p className="flex items-center justify-center gap-2 text-center text-xs text-accent">
                 <span className="inline-block h-2 w-2 animate-ping rounded-full bg-red-500 motion-reduce:animate-none" aria-hidden="true" />
@@ -442,7 +607,7 @@ export function WebAgent() {
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={mic.listening ? "Listening…" : "Ask, say where to go, or what to do…"}
+              placeholder={mic.listening ? "Listening…" : mode === "chat" ? "Ask anything (Chat mode is read-only)…" : "Ask, say where to go, or what to do…"}
               disabled={pending}
               className="h-10 flex-1 rounded-xl border border-border bg-surface-2 px-3.5 text-sm focus-ring"
             />
@@ -461,13 +626,14 @@ export function WebAgent() {
             {tts.supported && (
               <button
                 type="button"
-                onClick={() => { const next = !tts.enabled; tts.setEnabled(next); if (!next) tts.stop(); }}
-                title={tts.enabled ? "Replies read aloud (on)" : "Read replies aloud"}
-                aria-label={tts.enabled ? "Turn off read aloud" : "Turn on read aloud"}
-                aria-pressed={tts.enabled}
-                className={cn("flex h-10 w-10 items-center justify-center rounded-xl border border-border", tts.enabled ? "bg-accent text-accent-foreground" : "text-muted hover:text-foreground")}
+                onClick={() => setVoiceMode((v) => (v === "talk" ? "text" : "talk"))}
+                title={voiceMode === "talk" ? "Talk mode: every answer is spoken and the mic re-opens (click for Text)" : "Text mode: answers are not spoken (click for Talk)"}
+                aria-label={voiceMode === "talk" ? "Switch to Text mode" : "Switch to Talk mode"}
+                aria-pressed={voiceMode === "talk"}
+                className={cn("flex h-10 items-center gap-1 rounded-xl border border-border px-2 text-[11px]", voiceMode === "talk" ? "bg-accent text-accent-foreground" : "text-muted hover:text-foreground")}
               >
-                {tts.enabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+                {voiceMode === "talk" ? <Volume2 className="h-4 w-4" /> : <Keyboard className="h-4 w-4" />}
+                {voiceMode === "talk" ? "Talk" : "Text"}
               </button>
             )}
             <button type="submit" disabled={pending || !input.trim()} className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground disabled:opacity-50">

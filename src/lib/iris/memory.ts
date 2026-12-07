@@ -27,21 +27,30 @@ const MAX_AGE_MS = 24 * 3600_000;
 const FIRST_WAIT_MS = 8_000;
 
 /** An executor on a mysql2 pool with a per-statement timeout. */
-function poolExec(pool: { query: (opts: { sql: string; timeout: number }, values?: unknown[]) => Promise<unknown> }): Exec {
+function poolExec(pool: { query: (opts: { sql: string; timeout: number }, values?: unknown[]) => Promise<unknown> }, timeoutMs = STATEMENT_TIMEOUT_MS): Exec {
   return async (sql, params = []) => {
-    const [rows] = (await pool.query({ sql, timeout: STATEMENT_TIMEOUT_MS }, params)) as [Array<Record<string, unknown>>];
+    const [rows] = (await pool.query({ sql, timeout: timeoutMs }, params)) as [Array<Record<string, unknown>>];
     return rows;
   };
 }
 
+/** The databases IRIS may read: the app DB, plus the Invoice Agent DB when it is separate. */
+export function dataSources(timeoutMs = STATEMENT_TIMEOUT_MS): Array<{ schema: "app" | "invoice"; exec: Exec }> {
+  return sourcesWith(timeoutMs);
+}
+
 function sources() {
+  return sourcesWith(STATEMENT_TIMEOUT_MS);
+}
+
+function sourcesWith(timeoutMs: number) {
   const list: Array<{ schema: "app" | "invoice"; exec: Exec }> = [
-    { schema: "app", exec: poolExec(getPool() as never) },
+    { schema: "app", exec: poolExec(getPool() as never, timeoutMs) },
   ];
   try {
     const inv = getInvoiceDbConfig();
     const app = getConnectionConfig();
-    if (inv.database !== app.database || inv.host !== app.host) list.push({ schema: "invoice", exec: poolExec(getInvoicePool() as never) });
+    if (inv.database !== app.database || inv.host !== app.host) list.push({ schema: "invoice", exec: poolExec(getInvoicePool() as never, timeoutMs) });
   } catch {
     /* Invoice Agent DB not configured: nothing to scan there */
   }

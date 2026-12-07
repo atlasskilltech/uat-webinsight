@@ -27,6 +27,36 @@ vi.mock("@/app/work/actions", () => ({
 vi.mock("@/app/issues/actions", () => ({ createIssue: vi.fn(async () => ({ status: "success", message: "Issue recorded.", id: "I9" })) }));
 vi.mock("@/app/inspector/actions", () => ({ runAudit: vi.fn(async () => ({ status: "success", message: "Audit complete.", id: "A9" })) }));
 
+// In-memory action ledger (Standard §4) — the real one is MySQL.
+const L = vi.hoisted(() => ({ rows: new Map<string, { id: string; requesterEmail: string; tool: string; args: Record<string, unknown>; summary: string; status: string }>(), n: 0 }));
+vi.mock("@/lib/web-agent/ledger", () => ({
+  proposeAction: vi.fn(async (i: { requesterEmail: string; tool: string; args: Record<string, unknown>; summary: string }) => {
+    const id = `P${++L.n}`;
+    L.rows.set(id, { id, status: "proposed", ...i });
+    return { id, ...i, status: "proposed" };
+  }),
+  claimAction: vi.fn(async (id: string, email: string) => {
+    const r = L.rows.get(id);
+    if (!r || r.status !== "proposed" || r.requesterEmail.toLowerCase() !== email.toLowerCase()) return null;
+    r.status = "running";
+    return { ...r };
+  }),
+  finishAction: vi.fn(async (id: string, ok: boolean) => {
+    const r = L.rows.get(id);
+    if (r) r.status = ok ? "done" : "failed";
+  }),
+  cancelAction: vi.fn(async () => true),
+  listActions: vi.fn(async () => []),
+  consumeQuestion: vi.fn(async () => ({ ok: true, used: 1 })),
+}));
+
+/** Seed a proposal row directly (as if the agent had prepared it). */
+function seed(tool: string, args: Record<string, unknown>, requesterEmail: string): string {
+  const id = `S${++L.n}`;
+  L.rows.set(id, { id, requesterEmail, tool, args, summary: tool, status: "proposed" });
+  return id;
+}
+
 const { toolsFor, routeCatalogText } = await import("@/lib/web-agent/tools");
 const { runWebAgent, executeConfirmedAction } = await import("@/lib/web-agent/orchestrator");
 const { isAffirmation, isNegation, isSupportedLocale, SVAP, SVAP_DEFAULT_LOCALE } = await import("@/lib/web-agent/svap-config");
@@ -134,26 +164,40 @@ describe("orchestrator", () => {
     expect(r.ok).toBe(true);
     expect(W.createTask).not.toHaveBeenCalled(); // held back until confirmed
     expect(r.confirm?.tool).toBe("create_task");
+    expect(r.confirm?.id).toBeTruthy(); // stored on the ledger
+    expect(L.rows.get(r.confirm!.id)?.status).toBe("proposed");
     expect(r.confirm?.args).toMatchObject({ title: "Fix meta description" });
     expect(r.confirm?.summary).toMatch(/Fix meta description/);
     expect(r.confirm?.summary).toMatch(/high/i); // read-back includes key params
     expect(r.navigate).toBeUndefined();
   });
 
-  it("SVAP §8: executeConfirmedAction runs the confirmed write and navigates", async () => {
-    const r = await executeConfirmedAction({ user: fullUser, tool: "create_task", args: { title: "Fix meta description" } });
+  it("SVAP §8: executeConfirmedAction claims the stored proposal, runs it once and navigates", async () => {
+    const id = seed("create_task", { title: "Fix meta description" }, fullUser.email);
+    const r = await executeConfirmedAction({ user: fullUser, id });
     expect(W.createTask).toHaveBeenCalled();
     expect(r.ok).toBe(true);
     expect(r.navigate?.path).toBe("/work");
+    expect(L.rows.get(id)?.status).toBe("done");
+    // a second confirm (double click / second tab) runs nothing
+    W.createTask.mockClear();
+    const again = await executeConfirmedAction({ user: fullUser, id });
+    expect(again.ok).toBe(false);
+    expect(W.createTask).not.toHaveBeenCalled();
   });
 
-  it("SVAP §8: a non-consequential or unknown tool cannot be confirmed", async () => {
-    const bad = await executeConfirmedAction({ user: fullUser, tool: "navigate", args: { to: "seo" } });
+  it("SVAP §8: a non-consequential, unknown, someone else's or unknown-id proposal cannot be confirmed", async () => {
+    const bad = await executeConfirmedAction({ user: fullUser, id: seed("navigate", { to: "seo" }, fullUser.email) });
     expect(bad.ok).toBe(false);
-    const unknown = await executeConfirmedAction({ user: fullUser, tool: "nope", args: {} });
+    const unknown = await executeConfirmedAction({ user: fullUser, id: seed("nope", {}, fullUser.email) });
     expect(unknown.ok).toBe(false);
+    const missing = await executeConfirmedAction({ user: fullUser, id: "does-not-exist" });
+    expect(missing.ok).toBe(false);
+    // only the requester may confirm
+    const other = await executeConfirmedAction({ user: fullAdmin, id: seed("create_task", { title: "x" }, fullUser.email) });
+    expect(other.ok).toBe(false);
     // an invoice-only user cannot confirm a website write they were never offered
-    const denied = await executeConfirmedAction({ user: invoiceOnly, tool: "create_task", args: { title: "x" } });
+    const denied = await executeConfirmedAction({ user: invoiceOnly, id: seed("create_task", { title: "x" }, invoiceOnly.email) });
     expect(denied.ok).toBe(false);
   });
 

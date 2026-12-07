@@ -58,13 +58,15 @@ describe("access scope: sidebar navigation filtering", () => {
       return !i.adminOnly || isAdmin;
     }).map((i) => i.href);
 
-  it("invoice_only sees ONLY the Invoice Agent group", () => {
+  // + "Connect AI tools" (/connect-ai): every user manages their OWN IRIS MCP
+  // token there; the tools it exposes stay access-scoped (Agent Standard §5).
+  it("invoice_only sees ONLY the Invoice Agent group (+ their own Connect AI tools page)", () => {
     expect(navFor("invoice_only", false).sort()).toEqual(
-      ["/invoices", "/invoices/email-accounts", "/invoices/settings"].sort(),
+      ["/invoices", "/invoices/email-accounts", "/invoices/settings", "/connect-ai"].sort(),
     );
     // Even an admin on invoice_only does not see User Management or other modules.
     expect(navFor("invoice_only", true).sort()).toEqual(
-      ["/invoices", "/invoices/email-accounts", "/invoices/settings"].sort(),
+      ["/invoices", "/invoices/email-accounts", "/invoices/settings", "/connect-ai"].sort(),
     );
   });
 
