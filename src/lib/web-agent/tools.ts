@@ -8,6 +8,10 @@ import { createIssue } from "@/app/issues/actions";
 import { runAudit } from "@/app/inspector/actions";
 import { idleState } from "@/lib/form-state";
 import { IRIS_ACTION_ID_SET } from "@/lib/iris/persona";
+import { type AgentMode, canUseAgentMode } from "./modes";
+import { databaseAllowed, runDatabaseTool, DATABASE_TOOL_DESCRIPTION, DATABASE_TOOL_SCHEMA, type AgentTable } from "./database";
+import { searchDocs } from "./knowledge";
+import { budgetedJson } from "./database-core";
 
 /** Build a FormData from a flat object, skipping empty values. */
 function formData(obj: Record<string, unknown>): FormData {
@@ -28,7 +32,10 @@ function todayISO(): string {
  * (src/lib/agent-api/actions.ts) — one source of truth for "what the agent can
  * read". A NAVIGATE tool lets the agent take the user to a page.
  *
- * Everything here is read-only or navigation; no writes.
+ * Read tools, navigation, knowledge search and the read-only database tool are
+ * available in both modes. Write tools exist only in AGENT mode (and only for
+ * full-access users whose policy allows actions); they never run directly —
+ * the orchestrator turns a call into a ledger proposal awaiting confirmation.
  */
 
 export interface NavigateDirective {
@@ -36,12 +43,28 @@ export interface NavigateDirective {
   label: string;
 }
 
+export interface ToolCtx {
+  /** Characters of this call's output the model may read (its share of the turn budget). */
+  factsBudget?: number;
+}
+
+export interface ToolOutput {
+  data?: unknown;
+  navigate?: NavigateDirective;
+  /** Rows for the user's table + CSV (every returned row). */
+  table?: AgentTable;
+  /** Pre-budgeted text for the model; when absent the orchestrator budgets `data`. */
+  facts?: string;
+  /** Chat mode hand-off: the user asked for a change. */
+  needsAgent?: string;
+}
+
 export interface WebAgentTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  /** Returns either data (read) or a navigation directive. */
-  run: (args: Record<string, unknown>) => Promise<{ data?: unknown; navigate?: NavigateDirective }>;
+  /** Returns data (read), a navigation directive, or rows for the user's table. */
+  run: (args: Record<string, unknown>, ctx?: ToolCtx) => Promise<ToolOutput>;
   /** SVAP §8: a consequential action — must be confirmed before it runs. */
   consequential?: boolean;
   /** SVAP §8: human read-back of the action + its key parameters, for the confirm gate. */
@@ -122,10 +145,10 @@ export function readToolsFor(user: AgentUser | null, scopes: string[], runUser: 
     name: `read_${action.id}`,
     description: action.description,
     inputSchema: actionInputSchema(action),
-    run: async (args) => {
+    run: async (args, ctx) => {
       const { path, query } = splitArgs(action, args);
       const data = await action.run({ path, query, user: runUser, scopes });
-      return { data };
+      return { data, facts: ctx?.factsBudget ? budgetedJson(data, ctx.factsBudget) : undefined };
     },
   }));
 }
@@ -135,7 +158,8 @@ export function readToolsFor(user: AgentUser | null, scopes: string[], runUser: 
  * plus a navigate tool. Read-tool names are prefixed `read_` so they never
  * collide with the navigate tool and read clearly in the transcript.
  */
-export function toolsFor(user: AgentUser): WebAgentTool[] {
+export function toolsFor(user: AgentUser, opts: { mode?: AgentMode } = {}): WebAgentTool[] {
+  const mode: AgentMode = opts.mode ?? "agent";
   // A full-access user is internal staff with access to the whole workspace, so
   // their reads are UNSCOPED (all organisations' invoices, etc.) — pass no user
   // to the action. An invoice-only user stays scoped to their own organisations.
@@ -170,12 +194,60 @@ export function toolsFor(user: AgentUser): WebAgentTool[] {
     },
   };
 
-  // Write actions: only for full-access users (the underlying actions enforce
-  // this too). The agent performs these directly for the user.
-  const writeTools = runUser === null ? writeToolsFor() : [];
+  const knowledgeTool: WebAgentTool = {
+    name: "search_docs",
+    description:
+      "Search Web Insight's own documentation (README, setup guide, module docs) to explain how something works. Cite the source file and heading. Use for 'how does X work / why does Y happen / how do I set up Z' questions.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["question"],
+      properties: { question: { type: "string", description: "What to look up, in plain words" } },
+    },
+    run: async (args) => ({ data: searchDocs(user, String(args.question ?? "")) }),
+  };
 
-  return [navTool, ...writeTools, ...readTools];
+  const extra: WebAgentTool[] = [knowledgeTool];
+  if (databaseAllowed(user)) {
+    extra.push({
+      name: "iris_database",
+      description: DATABASE_TOOL_DESCRIPTION,
+      inputSchema: DATABASE_TOOL_SCHEMA,
+      run: async (args, ctx) => {
+        const r = await runDatabaseTool(user, args, { factsBudget: ctx?.factsBudget });
+        return { data: r.data, facts: r.facts, table: r.table };
+      },
+    });
+  }
+
+  const agentAllowed = canUseAgentMode(user) && runUser === null;
+  if (mode === "agent") {
+    // Write actions: only for full-access users the policy allows (the
+    // underlying server actions enforce access too). They are PROPOSED, never
+    // run directly — see orchestrator.ts.
+    return [navTool, ...(agentAllowed ? writeToolsFor() : []), ...extra, ...readTools];
+  }
+
+  // CHAT mode: read-only. A "do it" request hands off to Agent mode.
+  if (agentAllowed) {
+    extra.push({
+      name: "request_agent_mode",
+      description:
+        "CHAT mode only: call this when the user asks you to make a change (create a task, log work, record an issue, run an audit…). Nothing is changed; the user is offered a button to switch to Agent mode and re-ask.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["change"],
+        properties: { change: { type: "string", description: "One line describing the change the user wants" } },
+      },
+      run: async (args) => ({ needsAgent: String(args.change ?? "").slice(0, 300) || "make a change" }),
+    });
+  }
+  return [navTool, ...extra, ...readTools];
 }
+
+/** Names of every consequential (write) tool — used by MCP and tests. */
+export const WRITE_TOOL_NAMES = ["create_task", "add_work_log", "record_issue", "start_audit"] as const;
 
 // ─── Write tools (full-access only) ──────────────────────────────
 function str(args: Record<string, unknown>, k: string): string | undefined {

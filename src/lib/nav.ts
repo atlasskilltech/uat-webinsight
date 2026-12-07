@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
   Mail,
   KeyRound,
+  Plug,
 } from "lucide-react";
 
 export interface NavItem {
@@ -120,6 +121,13 @@ export const NAV_ITEMS: NavItem[] = [
     description: "Connect IntelligenceOS: generate keys so the super agent can read this workspace.",
     group: "system",
     adminOnly: true,
+  },
+  {
+    href: "/connect-ai",
+    label: "Connect AI tools",
+    icon: Plug,
+    description: "Use IRIS from Claude Code, Claude Desktop or any MCP client (your own token).",
+    group: "system",
   },
   {
     href: "/admin/users",

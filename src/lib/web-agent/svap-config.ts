@@ -16,6 +16,8 @@ export const SVAP_VERSION = "1.0";
  * so both the server orchestrator and the client widget share one shape.
  */
 export interface PendingConfirm {
+  /** Ledger id (IrisAgentAction) — confirm/cancel by id; the server runs the STORED args. */
+  id: string;
   tool: string;
   args: Record<string, unknown>;
   summary: string;
