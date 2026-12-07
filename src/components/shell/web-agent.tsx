@@ -7,7 +7,7 @@ import { IrisAvatar } from "@/components/iris-avatar";
 import { IRIS } from "@/lib/iris/persona";
 import { cn } from "@/lib/utils";
 import { useDictation, useSpeech } from "@/lib/invoice/use-voice";
-import { sendWebAgentMessage, confirmWebAgentAction, cancelWebAgentAction } from "@/lib/web-agent/action";
+import { sendWebAgentMessage, confirmWebAgentAction, cancelWebAgentAction, irisNoticed } from "@/lib/web-agent/action";
 import type { AgentTable } from "@/lib/web-agent/database";
 import { type AgentMode, normalizeMode } from "@/lib/web-agent/modes";
 import { toCsv, downloadCsv } from "@/lib/csv-export";
@@ -117,6 +117,7 @@ export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; 
   // Standard §2: Text | Talk, remembered per user on this device.
   const [voiceMode, setVoiceMode] = useState<VoiceMode>("text");
   const [hint, setHint] = useState<string | null>(null);
+  const [noticed, setNoticed] = useState<Array<{ title: string; severity: string; question: string }> | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -181,6 +182,13 @@ export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; 
     window.addEventListener(OPEN_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_EVENT, onOpen);
   }, []);
+
+  // Standard §6 "What I noticed": fetched once, when the panel first opens.
+  useEffect(() => {
+    if (!open || noticed !== null) return;
+    setNoticed([]);
+    irisNoticed().then(setNoticed).catch(() => {});
+  }, [open, noticed]);
 
   // Each page load starts a FRESH chat — the conversation is never restored, so
   // a refresh clears it. (Only the widget position and chosen language persist.)
@@ -489,6 +497,25 @@ export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; 
                   work, record issues, run audits or take you to any page.
                 </p>
                 <p className="mt-2 text-[11px] text-muted-2">Press <kbd className="rounded border border-border px-1">Space</kbd> to talk · <kbd className="rounded border border-border px-1">Esc</kbd> to stop · {mode === "chat" ? "Chat mode (read-only)" : "Agent mode (changes wait for your confirm)"}</p>
+                {noticed && noticed.length > 0 && (
+                  <div className="mt-4 w-full max-w-sm text-left">
+                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">What I noticed</p>
+                    <ul className="space-y-1">
+                      {noticed.map((o, i) => (
+                        <li key={i}>
+                          <button
+                            type="button"
+                            onClick={() => send(o.question || o.title)}
+                            className="w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-left text-xs text-foreground hover:border-accent"
+                          >
+                            <span className={cn("mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle", o.severity === "high" ? "bg-red-500" : o.severity === "medium" ? "bg-amber-500" : "bg-sky-500")} aria-hidden="true" />
+                            {o.title}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   {SUGGESTIONS.map((s) => (
                     <button

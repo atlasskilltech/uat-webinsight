@@ -207,7 +207,19 @@ export function toolsFor(user: AgentUser, opts: { mode?: AgentMode } = {}): WebA
     run: async (args) => ({ data: searchDocs(user, String(args.question ?? "")) }),
   };
 
-  const extra: WebAgentTool[] = [knowledgeTool];
+  const brainTool: WebAgentTool = {
+    name: "what_i_noticed",
+    description:
+      "IRIS's brain: the current picture of the portal's data (volumes, trends) and observations that need attention, each with a suggested fix. Use for 'what needs my attention', 'anything unusual', briefings, or to add useful context to an answer.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+    run: async () => {
+      const { getBrain } = await import("@/lib/iris/brain");
+      const b = await getBrain({ scopes: SCOPE_IDS, user: runUser });
+      return { data: { builtAt: b.builtAt, stale: b.stale, volumes: b.volumes, observations: b.observations, gaps: b.gaps } };
+    },
+  };
+
+  const extra: WebAgentTool[] = [knowledgeTool, brainTool];
   if (databaseAllowed(user)) {
     extra.push({
       name: "iris_database",

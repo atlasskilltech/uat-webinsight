@@ -101,3 +101,20 @@ export async function cancelWebAgentAction(input: { id: string }): Promise<{ ok:
     return { ok: false };
   }
 }
+
+/**
+ * Standard §6 "What I noticed": the top observations from IRIS's brain for this
+ * user (their scope), for the widget's opening screen. Never throws.
+ */
+export async function irisNoticed(): Promise<Array<{ title: string; severity: string; question: string }>> {
+  try {
+    const u = await requireUser();
+    const user = agentUserFrom(u);
+    const { getBrain } = await import("@/lib/iris/brain");
+    const { SCOPE_IDS } = await import("@/lib/agent-api/scopes");
+    const b = await getBrain({ scopes: SCOPE_IDS, user: user.accessScope === "full" ? null : user });
+    return b.observations.slice(0, 3).map((o) => ({ title: o.title, severity: o.severity, question: o.question }));
+  } catch {
+    return [];
+  }
+}

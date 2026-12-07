@@ -1,0 +1,39 @@
+# ATLAS Agent Standard v1 — IRIS (Atlas Web Insight) conformance
+
+**Agent:** IRIS — Insight, Reporting & Intelligence Scout · Web Analyst · Web Insight
+**Standard:** [`docs/ATLAS_AGENT_STANDARD.md`](./ATLAS_AGENT_STANDARD.md) (reference implementation: AILA, ATLAS CRM)
+**Voice detail:** [`docs/SVAP-CONFORMANCE.md`](./SVAP-CONFORMANCE.md) · **MCP:** [`docs/MCP_SERVER.md`](./MCP_SERVER.md) · **IntelligenceOS:** [`docs/AGENT-API.md`](./AGENT-API.md)
+
+Legend: ✅ done · ⚠ partial (what is missing is stated) · ❌ not built yet.
+
+| # | Item | Status | Where / notes |
+|---|---|---|---|
+| 1 | Chat / Agent mode switch, Chat is read-only, "switch to Agent" hand-off | ✅ | Switch in the widget header (`src/components/shell/web-agent.tsx`), remembered per user on the device (`web-insight-agent-mode:<email>`), sent with every question. The SERVER decides the mode (`effectiveMode` in `src/lib/web-agent/modes.ts`): Chat gets no write tools at all (`toolsFor(user, {mode})`), a role without actions (invoice-only, or policy `actions:false`) stays in Chat whatever the client sends. A "do it" request in Chat calls `request_agent_mode` → `needsAgent` → a **Switch to Agent mode and do it** button that re-asks in Agent mode. |
+| 2 | Voice: mic, Space-to-talk, Esc, Text/Talk, silence auto-send, timeouts, TTS + fallback, barge-in, 4 states | ✅ | `src/lib/invoice/use-voice.ts` (shared hook) + widget. Continuous capture with our own end-of-speech timer (1.3 s), no-speech (8 s), session-idle (8 s), max-utterance (60 s) — all from `svap-config.ts`. Space talks (not while the box has text), Space sends while listening, Space/Esc barge in, Esc ends. Low confidence → text box. Browser SpeechRecognition, else record → `/api/iris/transcribe`. TTS via `/api/iris/tts` (Indian-English female voice) with device-voice fallback. `speakable()` never speaks URLs/emails/phones/ids. Four states with a text label. Details: SVAP-CONFORMANCE.md. Server voice is **optional** (see manual steps). |
+| 3 | Voice never runs an action without read-back + confirm | ✅ | Actions are never run by the model (item 5). A voice turn's proposal is read back aloud even in Text mode; only a spoken "yes" / a click confirms; ambiguous = no. |
+| 4 | Full read of every table, paged, no fixed cap, secrets stripped, role-gated | ✅ | `iris_database` (`src/lib/web-agent/database.ts` + pure `database-core.ts`): list / describe / count / select / group over the app DB and the Invoice Agent DB. Parameterized SQL, identifiers validated against `information_schema`. Paged with `offset` + `nextSkip`; ≥ 10,000 rows per call (`IRIS_DB_ROW_MAX`); every row goes to the user's table + CSV in the widget; the model reads within a per-turn budget (`IRIS_TURN_FACTS_MAX`) and the cut is stated. Secret columns (password/token/key/hash/…) never selected; `Session`, `AuthToken` never readable. Admin: all tables. Full-access staff: only if policy `databaseRead` (default off) and only non-admin tables in their read areas. Invoice-only: never (org-scoped read_* tools instead). No write path. |
+| 5 | Actions as proposals with Confirm/Cancel and a ledger | ✅ | `src/lib/web-agent/ledger.ts`, table `IrisAgentAction`: requester, tool, args, read-back, source (app/voice/mcp), status, 30-min expiry. Confirm sends only the id; the server claims the row atomically (proposed → running, requester only, before expiry) and runs the STORED args through the same server actions a click uses. Cancel / a new question cancels the waiting one. No tool lets the model confirm. The optional "Full access" auto-run switch is not built (default-off in the standard). |
+| 6 | MCP server at `/mcp` with per-user tokens and a connect page | ✅ | `src/app/mcp/route.ts` + `src/lib/mcp/server.ts`: JSON-RPC 2.0 (`initialize`, `ping`, `tools/list|call`, `resources/list|read`, `prompts/list|get`, batches, notifications). Bearer token `irs_…` per user (`IrisMcpToken`, SHA-256 only, shown once, regenerate / revoke) on **Connect AI tools** (`/connect-ai`) with Claude Code / Claude Desktop / JSON snippets. Every call runs AS the token's user (`runAsUser` → same guards as a click) and is logged (`IrisMcpLog`). `iris_ask` is propose-only; `iris_confirm` / `iris_cancel` / `iris_pending`. |
+| 7 | Knowledge search over the portal's own docs | ✅ | `search_docs` tool (`src/lib/web-agent/knowledge.ts`): README, setup guide and `docs/**/*.md`, chunked by heading, ranked, bounded excerpts cited by file + heading. Setup / Agent-API / conformance docs are admin-only. Also MCP resources `webinsight://docs/<file>`. |
+| 8 | Brain / "What I noticed" | ✅ | Existing brain (`src/lib/iris/brain*.ts`). New: `what_i_noticed` tool in the in-app agent and MCP (`iris_brain`, resource `webinsight://iris/brain`), and a **What I noticed** list on the widget's opening screen (`irisNoticed`). The brain is built on demand and cached (≤ every 5 min), not on a nightly schedule. |
+| 9 | Taught rules + personal memory | ⚠ | Data memory (schema scan, `src/lib/iris/memory*.ts`) exists. Taught org rules ("remember …") and per-user personal memory are **not built**. |
+| 10 | Greeting, no-refusal conduct, reply in the user's language | ✅ | `src/lib/web-agent/conduct.ts`: greeting by the person's local hour on the first turn only (time zone sent by the widget / MCP), never "Good night"; conduct rules (no bare "I can't" — do it, navigate + steps, or one clarifying question with options; look up ambiguous terms); reply in the user's language. |
+| 11 | Missions / watchers | ❌ | Not built (no scheduler for agent prompts). |
+| 12 | Per-role access policy + daily limits | ⚠ | `resolvePolicy` (`modes.ts`): per role (admin / user / invoice_only) `enabled`, `dailyQuestions`, `actions`, `databaseRead`, enforced server-side in the web action and MCP; daily counter in `IrisUsage` (fails open). Configured with the `IRIS_ACCESS_POLICY` env JSON — there is **no admin screen** yet. |
+| 13 | File attachments | ❌ | Not built (the widget takes text and voice only). |
+| 14 | IntelligenceOS agent API + activity | ✅ | Existing Agent API (`/api/agent-api`, `ask_iris`, `iris_brain`, `iris_memory`, `iris_activity`). Proposals and confirmed actions now also record activity rows (`proposal` / `action`). |
+
+## Server-side guarantees (tested)
+
+- Chat mode exposes no write tool; an invoice-only user is served Chat even when the client asks for Agent (`test/agent-standard.test.ts`).
+- A write call becomes a ledger proposal and does not run; confirm runs the stored args once, only for the requester (`test/web-agent.test.ts`).
+- `iris_database` never selects a secret column, hides admin tables from non-admins, refuses invoice-only users, pages with `nextSkip`, rejects unknown columns / operators.
+- MCP: `initialize` / `tools/list` / notifications / unknown methods; `iris_ask` only proposes; `runAsUser` makes `getCurrentUser()` the token's user.
+
+## Manual steps (operator)
+
+1. **Database:** run `npm run db:init` once to create the new tables `IrisAgentAction`, `IrisUsage`, `IrisMcpToken`, `IrisMcpLog` (additive, idempotent — `db/schema.sql`). Until then Agent-mode proposals and MCP tokens report that the ledger / token store is unavailable; Chat mode works.
+2. **Reverse proxy:** make sure `POST /mcp` reaches the Next.js app (it is excluded from the login redirect in `src/middleware.ts`).
+3. **Optional server voice:** set `IRIS_TTS_MODEL` / `IRIS_STT_MODEL` (and `IRIS_VOICE_API_KEY`, or use `AI_PROVIDER=openai`) to the audio models your provider offers. Without them IRIS uses the browser's voice and speech recognition.
+4. **Optional policy:** `IRIS_ACCESS_POLICY` (see `.env.example`) to give full-access staff raw table read or change daily limits.
+5. **Live voice check:** SpeechRecognition / speechSynthesis are not available headless; try Space-to-talk, Talk mode and a spoken "yes" in a desktop browser.
