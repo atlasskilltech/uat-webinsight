@@ -7,6 +7,7 @@ import { Providers } from "@/components/providers";
 import { AppShell } from "@/components/shell/app-shell";
 import { WebAgent } from "@/components/shell/web-agent";
 import { canUseAgentMode } from "@/lib/web-agent/modes";
+import { refreshIrisSettings } from "@/lib/web-agent/settings-store";
 import { getCurrentUser } from "@/lib/auth/session";
 import { isPathAllowedForScope } from "@/lib/auth/access";
 
@@ -53,6 +54,7 @@ export default async function RootLayout({
   if (user && !publicPage && !isPathAllowedForScope(user.accessScope, pathname)) {
     redirect("/invoices");
   }
+  if (user) await refreshIrisSettings(); // the saved IRIS access policy decides the Agent switch (fail-open, cached)
 
   return (
     <html lang="en" suppressHydrationWarning>
@@ -63,7 +65,7 @@ export default async function RootLayout({
         <Providers>
           {user ? <AppShell user={user}>{children}</AppShell> : children}
           {/* Global Web Insight Agent (answers + navigates), on every authed page. */}
-          {user && <WebAgent userKey={user.email} canAgent={canUseAgentMode({ role: user.role, accessScope: user.accessScope })} />}
+          {user && <WebAgent userKey={user.email} canAgent={canUseAgentMode({ role: user.role, accessScope: user.accessScope })} isAdmin={user.role === "admin" && user.accessScope === "full"} />}
         </Providers>
       </body>
     </html>

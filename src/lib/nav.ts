@@ -15,6 +15,7 @@ import {
   Mail,
   KeyRound,
   Plug,
+  Bot,
 } from "lucide-react";
 
 export interface NavItem {
@@ -119,6 +120,14 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Agent API",
     icon: KeyRound,
     description: "Connect IntelligenceOS: generate keys so the super agent can read this workspace.",
+    group: "system",
+    adminOnly: true,
+  },
+  {
+    href: "/settings/iris",
+    label: "IRIS Agent",
+    icon: Bot,
+    description: "Who may use IRIS, daily limits, actions, full data read and the Full access switch.",
     group: "system",
     adminOnly: true,
   },

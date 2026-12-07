@@ -54,12 +54,26 @@ function nonNegInt(v: unknown, d: number): number {
 }
 
 /**
- * The effective policy: code defaults, overridden per role by the optional
- * IRIS_ACCESS_POLICY env JSON, e.g. {"user":{"databaseRead":true,"dailyQuestions":500}}.
+ * The admin-saved policy JSON (IrisSetting `access_policy`), set by the
+ * server-only policy store after a DB read. When null, IRIS_ACCESS_POLICY (env)
+ * is the fallback. Kept here (not in the store) so this module stays plain.
+ */
+const g = globalThis as unknown as { __irisStoredPolicy?: string | null };
+export function setStoredPolicy(json: string | null): void {
+  g.__irisStoredPolicy = json;
+}
+export function storedPolicy(): string | null {
+  return g.__irisStoredPolicy ?? null;
+}
+
+/**
+ * The effective policy: code defaults, overridden per role by the admin-saved
+ * policy (Settings → IRIS agent) or else the optional IRIS_ACCESS_POLICY env
+ * JSON, e.g. {"user":{"databaseRead":true,"dailyQuestions":500}}.
  * Two rules can never be widened: invoice-only users have no write actions and
  * no raw table read (their data is org-scoped through the read_* tools only).
  */
-export function resolvePolicy(raw: string | undefined = typeof process !== "undefined" ? process.env?.IRIS_ACCESS_POLICY : undefined): Record<PolicyRole, RoleRule> {
+export function resolvePolicy(raw: string | null | undefined = storedPolicy() ?? (typeof process !== "undefined" ? process.env?.IRIS_ACCESS_POLICY : undefined)): Record<PolicyRole, RoleRule> {
   let over: Record<string, Record<string, unknown>> = {};
   try {
     const parsed = raw ? JSON.parse(raw) : {};

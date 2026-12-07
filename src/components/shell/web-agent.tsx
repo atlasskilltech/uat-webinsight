@@ -2,12 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { X, Send, Mic, MicOff, Volume2, Keyboard, GripVertical, Check, Download, MessageSquare, Bot } from "lucide-react";
+import { X, Send, Mic, MicOff, Volume2, Keyboard, GripVertical, Check, Download, MessageSquare, Bot, Paperclip, CalendarClock, Brain, ArrowLeft, FileText, Image as ImageIcon } from "lucide-react";
 import { IrisAvatar } from "@/components/iris-avatar";
 import { IRIS } from "@/lib/iris/persona";
 import { cn } from "@/lib/utils";
 import { useDictation, useSpeech } from "@/lib/invoice/use-voice";
-import { sendWebAgentMessage, confirmWebAgentAction, cancelWebAgentAction, irisNoticed } from "@/lib/web-agent/action";
+import { sendWebAgentMessage, confirmWebAgentAction, cancelWebAgentAction, irisNoticed, irisNotificationList } from "@/lib/web-agent/action";
+import type { AgentChart } from "@/lib/web-agent/chart-core";
+import { readAttachment, type ReadResult } from "@/lib/web-agent/file-reader";
+import { FILES_MAX, IMAGES_MAX } from "@/lib/web-agent/files-core";
+import { IrisChart } from "./iris-chart";
+import { MissionsPanel, MemoryPanel } from "./iris-panels";
 import type { AgentTable } from "@/lib/web-agent/database";
 import { type AgentMode, normalizeMode } from "@/lib/web-agent/modes";
 import { toCsv, downloadCsv } from "@/lib/csv-export";
@@ -23,7 +28,7 @@ import {
 import { applyTtsLexicon } from "@/lib/web-agent/vocabulary";
 import { type Anchored, DEFAULT_POS, anchoredStyle, toAnchored, clampAnchored, isAnchored } from "@/lib/web-agent/anchor";
 
-interface Msg { id: string; role: "user" | "assistant"; content: string; tables?: AgentTable[]; needsAgent?: string; askedAgain?: string }
+interface Msg { id: string; role: "user" | "assistant"; content: string; tables?: AgentTable[]; charts?: AgentChart[]; needsAgent?: string; askedAgain?: string; attached?: string[] }
 
 /** Text = replies are read silently, the mic only dictates. Talk = every answer is spoken and the mic re-opens. */
 type VoiceMode = "text" | "talk";
@@ -102,7 +107,7 @@ function clampToView(a: Anchored, el: HTMLElement | null): Anchored {
   return clampAnchored(a, el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight);
 }
 
-export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; canAgent?: boolean } = {}) {
+export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { userKey?: string; canAgent?: boolean; isAdmin?: boolean } = {}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Msg[]>([]);
@@ -118,6 +123,13 @@ export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; 
   const [voiceMode, setVoiceMode] = useState<VoiceMode>("text");
   const [hint, setHint] = useState<string | null>(null);
   const [noticed, setNoticed] = useState<Array<{ title: string; severity: string; question: string }> | null>(null);
+  // Standard §8/§6: the Missions and Memory panels; unread mission results.
+  const [panel, setPanel] = useState<null | "missions" | "memory">(null);
+  const [unread, setUnread] = useState(0);
+  // Standard §9: attachments read in the browser (text only + small images).
+  const [attached, setAttached] = useState<ReadResult[]>([]);
+  const [reading, setReading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -189,6 +201,37 @@ export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; 
     setNoticed([]);
     irisNoticed().then(setNoticed).catch(() => {});
   }, [open, noticed]);
+
+  // Unread mission / watcher results (badge on the launcher and Missions button).
+  useEffect(() => {
+    let alive = true;
+    const poll = () => irisNotificationList().then((n) => { if (alive) setUnread(n.unread); }).catch(() => {});
+    poll();
+    const t = setInterval(poll, 5 * 60_000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+
+  async function onPickFiles(list: FileList | null) {
+    if (!list || !list.length) return;
+    setReading(true);
+    setHint(null);
+    const next: ReadResult[] = [...attached];
+    for (const f of Array.from(list)) {
+      const files = next.filter((a) => a.type === "file").length;
+      const imgs = next.filter((a) => a.type === "image").length;
+      try {
+        const r = await readAttachment(f);
+        if (r.type === "file" && files >= FILES_MAX) { setHint(`Up to ${FILES_MAX} files per question.`); continue; }
+        if (r.type === "image" && imgs >= IMAGES_MAX) { setHint(`Up to ${IMAGES_MAX} images per question.`); continue; }
+        next.push(r);
+      } catch (e) {
+        setHint(e instanceof Error ? e.message : "Couldn't read that file.");
+      }
+    }
+    setAttached(next);
+    setReading(false);
+    if (fileRef.current) fileRef.current.value = "";
+  }
 
   // Each page load starts a FRESH chat — the conversation is never restored, so
   // a refresh clears it. (Only the widget position and chosen language persist.)
@@ -336,21 +379,38 @@ export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; 
   }
 
   function send(text?: string, o: { voice?: boolean; mode?: AgentMode } = {}) {
-    const msg = (text ?? input).trim();
-    if (!msg || pending) return;
+    const typed = (text ?? input).trim();
+    const att = text === undefined ? attached : [];
+    if ((!typed && !att.length) || pending || reading) return;
+    // Standard §4: a short typed "yes / go ahead" confirms the waiting proposal
+    // (the server still claims it; the model never confirms its own proposal).
+    if (confirmReq && !att.length && text === undefined && typed.split(/\s+/).length <= 4) {
+      if (isAffirmation(typed)) { setInput(""); setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: typed }]); runConfirm(confirmReq); return; }
+      if (isNegation(typed)) { setInput(""); setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: typed }]); cancelConfirm(); return; }
+    }
+    const msg = typed || "Please read the attached file(s) and summarise what matters.";
     setInput("");
+    if (att.length) setAttached([]);
     setHint(null);
     if (confirmReq) void cancelWebAgentAction({ id: confirmReq.id });
     setConfirmReq(null);
     const history = messages.map((m) => ({ role: m.role, content: m.content }));
     const useMode = o.mode ?? mode;
-    setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: msg }]);
+    setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: msg, attached: att.length ? att.map((a) => a.name) : undefined }]);
     let tz: string | undefined;
     try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* ignore */ }
     startTransition(async () => {
-      const res = await sendWebAgentMessage({ history, message: msg, mode: useMode, tz, voice: !!o.voice });
+      const res = await sendWebAgentMessage({
+        history,
+        message: msg,
+        mode: useMode,
+        tz,
+        voice: !!o.voice,
+        files: att.flatMap((a) => (a.type === "file" ? [{ name: a.name, kind: a.kind, text: a.text }] : [])),
+        images: att.flatMap((a) => (a.type === "image" ? [{ name: a.name, dataUrl: a.dataUrl }] : [])),
+      });
       const replyText = res.assistantText || res.error || "(no response)";
-      setMessages((m) => [...m, { id: `a-${Date.now()}`, role: "assistant", content: replyText, tables: res.tables, needsAgent: res.needsAgent ? msg : undefined }]);
+      setMessages((m) => [...m, { id: `a-${Date.now()}`, role: "assistant", content: replyText, tables: res.tables, charts: res.charts, needsAgent: res.needsAgent ? msg : undefined }]);
       // §8: a change needs an explicit confirm before it runs. A VOICE turn is
       // always read back aloud (even in Text mode) before a "yes" can confirm it.
       if (res.confirm) {
@@ -412,6 +472,7 @@ export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; 
           title={`Ask ${IRIS.name} · drag to move`}
         >
           <IrisAvatar size={48} />
+          {unread > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-[18px] rounded-full bg-red-500 px-1 text-[10px] leading-[18px] text-white" aria-label={`${unread} new mission result${unread === 1 ? "" : "s"}`}>{unread > 9 ? "9+" : unread}</span>}
         </button>
       )}
 
@@ -465,6 +526,30 @@ export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; 
                   <Bot className="h-3 w-3" /> Agent
                 </button>
               </span>
+              {/* §8 Missions · §6 Memory */}
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setPanel((p) => (p === "missions" ? null : "missions"))}
+                aria-label={`Missions and watchers${unread ? ` (${unread} new result${unread === 1 ? "" : "s"})` : ""}`}
+                aria-pressed={panel === "missions"}
+                title="Missions & watchers"
+                className={cn("relative rounded-md p-1.5 hover:bg-white/20", panel === "missions" && "bg-white/25")}
+              >
+                <CalendarClock className="h-4 w-4" />
+                {unread > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-[14px] rounded-full bg-red-500 px-1 text-[9px] leading-[14px] text-white">{unread > 9 ? "9+" : unread}</span>}
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setPanel((p) => (p === "memory" ? null : "memory"))}
+                aria-label="What IRIS remembers"
+                aria-pressed={panel === "memory"}
+                title="Memory"
+                className={cn("mr-1 rounded-md p-1.5 hover:bg-white/20", panel === "memory" && "bg-white/25")}
+              >
+                <Brain className="h-4 w-4" />
+              </button>
               {/* §14 locale picker */}
               <select
                 value={locale}
@@ -486,7 +571,16 @@ export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; 
           </div>
 
           {/* Messages */}
-          <div role="log" aria-live="polite" className="flex-1 space-y-3 overflow-y-auto bg-surface-2/40 p-4">
+          {panel && (
+            <div className="flex-1 overflow-y-auto bg-surface-2/40 p-4">
+              <button type="button" onClick={() => setPanel(null)} className="mb-2 inline-flex items-center gap-1 text-xs text-muted hover:text-foreground">
+                <ArrowLeft className="h-3 w-3" /> Back to chat
+              </button>
+              <p className="mb-2 text-sm font-semibold text-foreground">{panel === "missions" ? "Missions & watchers" : `What ${IRIS.name} remembers`}{panel === "memory" && isAdmin ? " · admin" : ""}</p>
+              {panel === "missions" ? <MissionsPanel onUnreadChange={setUnread} /> : <MemoryPanel />}
+            </div>
+          )}
+          <div role="log" aria-live="polite" className={cn("flex-1 space-y-3 overflow-y-auto bg-surface-2/40 p-4", panel && "hidden")}>
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center">
                 <IrisAvatar size={56} className="mb-3" />
@@ -541,6 +635,8 @@ export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; 
                     )}
                   >
                     <p className="whitespace-pre-wrap leading-relaxed">{m.content}</p>
+                    {m.attached?.length ? <p className="mt-1 text-[11px] opacity-80">📎 {m.attached.join(", ")}</p> : null}
+                    {m.charts?.map((c, i) => <IrisChart key={`c${i}`} c={c} />)}
                     {m.tables?.map((t, i) => <DataTable key={i} t={t} />)}
                     {m.needsAgent && canAgent && (
                       <button
@@ -603,7 +699,37 @@ export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; 
           </div>
 
           {/* Composer */}
+          {(attached.length > 0 || reading) && (
+            <div className="flex flex-wrap gap-1 border-t border-border bg-surface px-3 pt-2 text-[11px]">
+              {attached.map((a, i) => (
+                <span key={i} className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5">
+                  {a.type === "image" ? <ImageIcon className="h-3 w-3" /> : <FileText className="h-3 w-3" />}
+                  {a.name}
+                  <button type="button" aria-label={`Remove ${a.name}`} onClick={() => setAttached((x) => x.filter((_, j) => j !== i))}><X className="h-3 w-3" /></button>
+                </span>
+              ))}
+              {reading && <span className="text-muted">Reading…</span>}
+            </div>
+          )}
           <form onSubmit={(e) => { e.preventDefault(); send(); }} className="flex items-center gap-1.5 border-t border-border bg-surface p-3">
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              hidden
+              accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.docx,.pdf,.pptx,.txt,.md,.json,.log,.xml,.html,.png,.jpg,.jpeg,.webp,.gif"
+              onChange={(e) => void onPickFiles(e.target.files)}
+            />
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              disabled={pending || reading}
+              title="Attach Excel, CSV, Word, PDF, PowerPoint, text or images — read as data"
+              aria-label="Attach files"
+              className="flex h-10 w-8 items-center justify-center rounded-xl text-muted hover:text-foreground disabled:opacity-50"
+            >
+              <Paperclip className="h-4 w-4" />
+            </button>
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -636,7 +762,7 @@ export function WebAgent({ userKey = "", canAgent = true }: { userKey?: string; 
                 {voiceMode === "talk" ? "Talk" : "Text"}
               </button>
             )}
-            <button type="submit" disabled={pending || !input.trim()} className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground disabled:opacity-50">
+            <button type="submit" disabled={pending || reading || (!input.trim() && !attached.length)} className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground disabled:opacity-50">
               <Send className="h-4 w-4" />
             </button>
           </form>

@@ -24,6 +24,11 @@ export async function register(): Promise<void> {
       schedulers.startDailyReportScheduler();
     }
 
+    // IRIS missions / watchers (ATLAS Agent Standard §8) + scheduled brain rebuild.
+    if (process.env.IRIS_MISSIONS_DISABLED !== "1") {
+      schedulers.startIrisMissionScheduler();
+    }
+
     // Atlas Invoice Agent background worker (Gmail sync, job drain, forwarding).
     // Runs IN-PROCESS in this same Node server — no separate pm2 app. The
     // /api/invoices/cron/* endpoints and the Gmail Pub/Sub webhook remain.
