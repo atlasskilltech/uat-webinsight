@@ -12,6 +12,7 @@ import { type AgentMode, canUseAgentMode } from "./modes";
 import { databaseAllowed, runDatabaseTool, DATABASE_TOOL_DESCRIPTION, DATABASE_TOOL_SCHEMA, type AgentTable } from "./database";
 import { searchDocs } from "./knowledge";
 import { budgetedJson } from "./database-core";
+import { type AgentChart, cleanChart } from "./chart-core";
 
 /** Build a FormData from a flat object, skipping empty values. */
 function formData(obj: Record<string, unknown>): FormData {
@@ -57,6 +58,8 @@ export interface ToolOutput {
   facts?: string;
   /** Chat mode hand-off: the user asked for a change. */
   needsAgent?: string;
+  /** A chart the agent decided to draw (validated). */
+  chart?: AgentChart;
 }
 
 export interface WebAgentTool {
@@ -69,6 +72,8 @@ export interface WebAgentTool {
   consequential?: boolean;
   /** SVAP §8: human read-back of the action + its key parameters, for the confirm gate. */
   readback?: (args: Record<string, unknown>) => string;
+  /** Deletes or overwrites data: ALWAYS asks, even with Full access on. */
+  destructive?: boolean;
 }
 
 // ─── Pages the agent may navigate to ─────────────────────────────
@@ -158,7 +163,7 @@ export function readToolsFor(user: AgentUser | null, scopes: string[], runUser: 
  * plus a navigate tool. Read-tool names are prefixed `read_` so they never
  * collide with the navigate tool and read clearly in the transcript.
  */
-export function toolsFor(user: AgentUser, opts: { mode?: AgentMode } = {}): WebAgentTool[] {
+export function toolsFor(user: AgentUser, opts: { mode?: AgentMode; memory?: boolean; charts?: boolean } = {}): WebAgentTool[] {
   const mode: AgentMode = opts.mode ?? "agent";
   // A full-access user is internal staff with access to the whole workspace, so
   // their reads are UNSCOPED (all organisations' invoices, etc.) — pass no user
@@ -220,6 +225,8 @@ export function toolsFor(user: AgentUser, opts: { mode?: AgentMode } = {}): WebA
   };
 
   const extra: WebAgentTool[] = [knowledgeTool, brainTool];
+  if (opts.charts) extra.push(chartTool());
+  if (opts.memory) extra.push(...memoryTools(user));
   if (databaseAllowed(user)) {
     extra.push({
       name: "iris_database",
@@ -256,6 +263,73 @@ export function toolsFor(user: AgentUser, opts: { mode?: AgentMode } = {}): WebA
     });
   }
   return [navTool, ...extra, ...readTools];
+}
+
+// ─── Chart (Standard §7: the agent decides; the data decides what fits) ───
+function chartTool(): WebAgentTool {
+  return {
+    name: "show_chart",
+    description:
+      "Draw a chart for the person from numbers you already got from tools. Use when a comparison, a share of a whole or a change over time is clearer as a picture; not for a single number. kind: line (change over time), pie (share in 2–6 parts), bar (comparison) or auto.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["title", "labels", "series"],
+      properties: {
+        title: { type: "string" },
+        kind: { type: "string", enum: ["auto", "bar", "line", "pie"] },
+        labels: { type: "array", items: { type: "string" }, description: "X-axis labels / slice names" },
+        series: {
+          type: "array",
+          description: "1–6 series, each with one number per label",
+          items: { type: "object", properties: { name: { type: "string" }, values: { type: "array", items: { type: "number" } } }, required: ["name", "values"] },
+        },
+      },
+    },
+    run: async (args) => {
+      const chart = cleanChart(args);
+      if (!chart) return { data: { ok: false, error: "That chart is not drawable: give labels and 1–6 series of finite numbers, one per label." } };
+      return { chart, data: { ok: true, drawn: chart.kind, note: "The chart is shown to the person; describe the takeaway in one line." } };
+    },
+  };
+}
+
+// ─── Memory (Standard §6: taught rules + personal memory) ───
+function memoryTools(user: AgentUser): WebAgentTool[] {
+  return [
+    {
+      name: "remember",
+      description:
+        "Remember something for later turns. scope=me: this person's preference (how they like answers, what they focus on). scope=org (admin only): a rule for everyone (what a term means, how to report something). Never secrets or contact details.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["text"],
+        properties: { text: { type: "string" }, scope: { type: "string", enum: ["me", "org"] } },
+      },
+      run: async (args) => {
+        const { rememberItem } = await import("./memory");
+        try {
+          return { data: await rememberItem({ scope: args.scope === "org" ? "org" : "me", text: String(args.text ?? ""), userEmail: user.email, isAdmin: user.role === "admin" }) };
+        } catch {
+          return { data: { ok: false, message: "My memory store is unavailable (an admin needs to run npm run db:init)." } };
+        }
+      },
+    },
+    {
+      name: "forget",
+      description: "Forget a remembered item by its id (shown in [brackets] in your memory). Personal items: the person's own; org rules: admin only.",
+      inputSchema: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } },
+      run: async (args) => {
+        const { forgetItem } = await import("./memory");
+        try {
+          return { data: await forgetItem({ id: String(args.id ?? ""), userEmail: user.email, isAdmin: user.role === "admin" }) };
+        } catch {
+          return { data: { ok: false, message: "My memory store is unavailable." } };
+        }
+      },
+    },
+  ];
 }
 
 /** Names of every consequential (write) tool — used by MCP and tests. */

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { bearerToken, userForToken, logMcpCall } from "@/lib/mcp/tokens";
 import { handleMcp } from "@/lib/mcp/server";
+import { refreshIrisSettings } from "@/lib/web-agent/settings-store";
 
 /**
  * POST /mcp — IRIS's Model Context Protocol endpoint (streamable HTTP,
@@ -36,6 +37,7 @@ export async function POST(req: Request) {
   }
   if (!user) return rpcError(401, "This token is revoked, unknown, or its user is inactive.");
   if (limited(user.email.toLowerCase())) return rpcError(429, "Too many requests — slow down.", -32000);
+  await refreshIrisSettings(); // the admin-saved access policy applies to MCP too (fail-open)
 
   let body: unknown;
   try {

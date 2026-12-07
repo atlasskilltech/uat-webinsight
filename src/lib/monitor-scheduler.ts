@@ -107,3 +107,50 @@ export function startDailyReportScheduler(): void {
 
   console.log(`[daily-report] scheduler started (checks every ${REPORT_CHECK_INTERVAL_MS / 60000}m).`);
 }
+
+let irisStarted = false;
+const IRIS_TICK_MS = 60_000;
+const IRIS_FIRST_DELAY_MS = 75_000;
+const IRIS_BRAIN_EVERY_MS = Math.max(15, Number(process.env.IRIS_BRAIN_REBUILD_MIN) || 60) * 60_000;
+
+/**
+ * ATLAS Agent Standard §8: IRIS missions and watchers. Every minute, run the
+ * missions that are due (IST schedules). Each due run is CLAIMED in the DB
+ * (conditional UPDATE of nextRunAt/claimedUntil) so two processes never run it
+ * twice. Also rebuilds IRIS's org brain on a schedule (§6, default hourly).
+ * Disable with IRIS_MISSIONS_DISABLED=1.
+ */
+export function startIrisMissionScheduler(): void {
+  if (irisStarted) return;
+  irisStarted = true;
+  let running = false;
+  let lastBrain = 0;
+
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const { runDueMissions } = await import("./web-agent/missions");
+      const r = await runDueMissions();
+      if (r.ran) console.log(`[iris-missions] ran ${r.ran} mission(s).`);
+    } catch (e) {
+      // A missing table (db:init not run) is expected on a fresh install: stay quiet-ish.
+      console.error("[iris-missions] tick failed:", e instanceof Error ? e.message : e);
+    }
+    if (Date.now() - lastBrain >= IRIS_BRAIN_EVERY_MS) {
+      lastBrain = Date.now();
+      try {
+        const { getBrain } = await import("./iris/brain");
+        const { SCOPE_IDS } = await import("./agent-api/scopes");
+        await getBrain({ scopes: SCOPE_IDS, user: null });
+      } catch (e) {
+        console.error("[iris-brain] scheduled rebuild failed:", e instanceof Error ? e.message : e);
+      }
+    }
+    running = false;
+  };
+
+  setTimeout(() => void run(), IRIS_FIRST_DELAY_MS);
+  setInterval(() => void run(), IRIS_TICK_MS);
+  console.log("[iris-missions] scheduler started (every 60s).");
+}

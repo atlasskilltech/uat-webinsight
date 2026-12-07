@@ -17,6 +17,8 @@ export interface LlmBlock {
   // tool_result blocks sent back to the model:
   tool_use_id?: string;
   content?: unknown;
+  // image blocks (user turn): base64 image the model may look at
+  source?: { type: "base64"; media_type: string; data: string };
 }
 export interface LlmMessage {
   role: "user" | "assistant";

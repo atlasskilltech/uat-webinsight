@@ -43,10 +43,11 @@ interface OpenAiToolCall {
 }
 export interface OpenAiMessage {
   role: "system" | "user" | "assistant" | "tool";
-  content: string | null;
+  content: string | null | OpenAiContentPart[];
   tool_calls?: OpenAiToolCall[];
   tool_call_id?: string;
 }
+export type OpenAiContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 export interface OpenAiTool {
   type: "function";
   function: { name: string; description: string; parameters: Record<string, unknown> };
@@ -126,7 +127,17 @@ export function toOpenAiMessages(system: string, messages: LlmMessage[]): OpenAi
       if (toolCalls.length) msg.tool_calls = toolCalls;
       out.push(msg);
     } else {
-      // user turn: tool_result blocks -> tool messages; any text -> user message.
+      // user turn: tool_result blocks -> tool messages; any text -> user message;
+      // text + image blocks together -> one user message with content parts.
+      if (blocks.some((b) => b.type === "image")) {
+        const parts: OpenAiContentPart[] = [];
+        for (const b of blocks) {
+          if (b.type === "text") parts.push({ type: "text", text: b.text ?? "" });
+          else if (b.type === "image" && b.source?.data) parts.push({ type: "image_url", image_url: { url: `data:${b.source.media_type};base64,${b.source.data}` } });
+        }
+        out.push({ role: "user", content: parts });
+        continue;
+      }
       for (const b of blocks) {
         if (b.type === "tool_result") {
           out.push({

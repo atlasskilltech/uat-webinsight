@@ -610,3 +610,69 @@ CREATE TABLE IF NOT EXISTS `IrisMcpLog` (
     INDEX `IrisMcpLog_user_idx`(`userEmail`, `at`),
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- ─── ATLAS Agent Standard: IRIS settings, memory, missions, notifications ───
+-- All additive and idempotent (npm run db:init).
+
+-- Admin-editable IRIS settings (key → JSON): `access_policy` (per-role rules,
+-- overrides IRIS_ACCESS_POLICY) and `full_access` (auto-run safe actions).
+CREATE TABLE IF NOT EXISTS `IrisSetting` (
+    `key` VARCHAR(64) NOT NULL,
+    `valueJson` LONGTEXT NOT NULL,
+    `updatedBy` VARCHAR(191) NULL,
+    `updatedAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (`key`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- Taught org rules (scope 'org', ownerEmail NULL) and per-user personal memory
+-- (scope 'me'). Never secrets or contact details (rejected on write).
+CREATE TABLE IF NOT EXISTS `IrisMemory` (
+    `id` VARCHAR(40) NOT NULL,
+    `scope` VARCHAR(8) NOT NULL,
+    `ownerEmail` VARCHAR(191) NULL,
+    `text` VARCHAR(500) NOT NULL,
+    `foldKey` VARCHAR(191) NOT NULL,
+    `createdBy` VARCHAR(191) NOT NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    INDEX `IrisMemory_scope_idx`(`scope`, `ownerEmail`, `createdAt`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- Missions / watchers: a user-defined prompt run on a schedule (IST), read-only.
+-- `nextRunAt` + `claimedUntil` are the claim lock (one runner per due run).
+CREATE TABLE IF NOT EXISTS `IrisMission` (
+    `id` VARCHAR(40) NOT NULL,
+    `ownerEmail` VARCHAR(191) NOT NULL,
+    `name` VARCHAR(120) NOT NULL,
+    `prompt` TEXT NOT NULL,
+    -- mission | watcher
+    `kind` VARCHAR(16) NOT NULL DEFAULT 'mission',
+    `scheduleJson` VARCHAR(500) NOT NULL,
+    `enabled` BOOLEAN NOT NULL DEFAULT true,
+    `emailMe` BOOLEAN NOT NULL DEFAULT true,
+    `nextRunAt` DATETIME(3) NULL,
+    `claimedUntil` DATETIME(3) NULL,
+    `lastRunAt` DATETIME(3) NULL,
+    -- ok | alert | quiet | failed
+    `lastStatus` VARCHAR(16) NULL,
+    `lastResult` TEXT NULL,
+    `runCount` INTEGER NOT NULL DEFAULT 0,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updatedAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    INDEX `IrisMission_due_idx`(`enabled`, `nextRunAt`),
+    INDEX `IrisMission_owner_idx`(`ownerEmail`, `createdAt`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- In-app notifications from IRIS (mission results, watcher alerts).
+CREATE TABLE IF NOT EXISTS `IrisNotification` (
+    `id` VARCHAR(40) NOT NULL,
+    `userEmail` VARCHAR(191) NOT NULL,
+    `title` VARCHAR(200) NOT NULL,
+    `body` TEXT NOT NULL,
+    `missionId` VARCHAR(40) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `readAt` DATETIME(3) NULL,
+    INDEX `IrisNotification_user_idx`(`userEmail`, `readAt`, `createdAt`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
