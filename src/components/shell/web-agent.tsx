@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { X, Send, Mic, MicOff, Volume2, Keyboard, GripVertical, Check, Download, MessageSquare, Bot, Paperclip, CalendarClock, Brain, ArrowLeft, FileText, Image as ImageIcon } from "lucide-react";
+import { X, Send, Mic, MicOff, Volume2, Keyboard, GripVertical, Check, Download, MessageSquare, Bot, Paperclip, CalendarClock, Brain, ArrowLeft, FileText, Globe, Image as ImageIcon } from "lucide-react";
 import { IrisAvatar } from "@/components/iris-avatar";
 import { IRIS } from "@/lib/iris/persona";
 import { cn } from "@/lib/utils";
@@ -107,9 +107,23 @@ function clampToView(a: Anchored, el: HTMLElement | null): Anchored {
   return clampAnchored(a, el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight);
 }
 
+/** Phones (< 640px): IRIS opens full-screen instead of as a floating, draggable card. */
+function usePhone(): boolean {
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 639px)");
+    const update = () => setPhone(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return phone;
+}
+
 export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { userKey?: string; canAgent?: boolean; isAdmin?: boolean } = {}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const phone = usePhone();
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [pending, startTransition] = useTransition();
@@ -479,40 +493,63 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
       {open && (
         <div
           ref={panelRef}
-          style={panelStyle}
+          style={phone ? undefined : panelStyle}
           role="dialog"
           aria-label={`${IRIS.name}, Web Insight's agent`}
-          className="fixed z-[95] flex h-[min(42rem,calc(100dvh-2.5rem))] max-h-[calc(100dvh-2.5rem)] w-[26rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl sm:w-[30rem]"
+          className={cn(
+            "fixed z-[95] flex flex-col overflow-hidden bg-surface",
+            phone
+              ? "inset-0 h-[100dvh] w-full pb-[env(safe-area-inset-bottom)]"
+              : "h-[min(42rem,calc(100dvh-2.5rem))] max-h-[calc(100dvh-2.5rem)] w-[28rem] max-w-[calc(100vw-2rem)] rounded-2xl border border-border shadow-2xl lg:w-[30rem]",
+          )}
         >
-          {/* Header (drag handle) */}
-          <div
-            onPointerDown={onDragStart}
-            className="flex cursor-grab touch-none select-none items-center justify-between bg-gradient-to-r from-accent to-accent-hover px-4 py-3 text-accent-foreground active:cursor-grabbing"
-          >
-            <span className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20">
-                <IrisAvatar size={30} />
+          {/* Header — row 1: identity + window controls (drag handle on desktop) */}
+          <div className="shrink-0 bg-gradient-to-r from-accent to-accent-hover text-accent-foreground">
+            <div
+              onPointerDown={phone ? undefined : onDragStart}
+              className={cn(
+                "flex select-none items-center gap-3 px-4 pb-2 pt-3",
+                !phone && "cursor-grab touch-none active:cursor-grabbing",
+              )}
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/20">
+                <IrisAvatar size={32} />
               </span>
-              <span className="leading-tight">
-                <span className="block text-sm font-semibold" title={IRIS.meaning}>{IRIS.name} · {IRIS.role}</span>
-                <span className="flex items-center gap-1.5 text-[11px] text-white/80">
-                  <span className={cn("inline-block h-1.5 w-1.5 rounded-full", dotColor[voiceState], voiceState === "listening" && "animate-pulse motion-reduce:animate-none")} aria-hidden="true" />
+              <span className="min-w-0 flex-1 leading-tight">
+                <span className="flex items-baseline gap-1.5">
+                  <span className="text-base font-semibold" title={IRIS.meaning}>{IRIS.name}</span>
+                  <span className="truncate text-xs text-white/80" title={IRIS.role}>{IRIS.role}</span>
+                </span>
+                <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-white/85" aria-live="polite">
+                  <span className={cn("inline-block h-1.5 w-1.5 shrink-0 rounded-full", dotColor[voiceState], voiceState === "listening" && "animate-pulse motion-reduce:animate-none")} aria-hidden="true" />
                   {STATE_LABEL[voiceState]}
                 </span>
               </span>
-            </span>
-            <span className="flex items-center gap-1">
+              {!phone && <GripVertical className="h-4 w-4 shrink-0 text-white/60" aria-hidden="true" />}
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setOpen(false)}
+                className="shrink-0 rounded-lg p-1.5 hover:bg-white/20 focus-ring"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Row 2: mode · missions · memory · voice language */}
+            <div className="flex items-center gap-2 px-4 pb-3" onPointerDown={(e) => e.stopPropagation()}>
               {/* Standard §1: Chat | Agent */}
-              <span role="radiogroup" aria-label="Agent mode" className="mr-1 flex rounded-md bg-white/15 p-0.5 text-[11px]" onPointerDown={(e) => e.stopPropagation()}>
+              <span role="radiogroup" aria-label="Agent mode" className="flex shrink-0 rounded-lg bg-white/15 p-0.5 text-xs">
                 <button
                   type="button"
                   role="radio"
                   aria-checked={mode === "chat"}
                   onClick={() => setMode("chat")}
                   title="Chat — read-only: answers, reports, explanations"
-                  className={cn("flex items-center gap-1 rounded px-1.5 py-0.5", mode === "chat" ? "bg-white text-accent" : "text-white/90")}
+                  className={cn("flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors", mode === "chat" ? "bg-white text-accent shadow-sm" : "text-white/90 hover:bg-white/10")}
                 >
-                  <MessageSquare className="h-3 w-3" /> Chat
+                  <MessageSquare className="h-3.5 w-3.5" /> Chat
                 </button>
                 <button
                   type="button"
@@ -520,54 +557,50 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
                   aria-checked={mode === "agent"}
                   disabled={!canAgent}
                   onClick={() => setMode("agent")}
-                  title={canAgent ? "Agent — may prepare changes; each one waits for your confirmation" : "Changes are switched off for your role (read-only)"}
-                  className={cn("flex items-center gap-1 rounded px-1.5 py-0.5 disabled:opacity-50", mode === "agent" ? "bg-white text-accent" : "text-white/90")}
+                  title={canAgent ? "Agent — may make changes for you" : "Changes are switched off for your role (read-only)"}
+                  className={cn("flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors disabled:opacity-50", mode === "agent" ? "bg-white text-accent shadow-sm" : "text-white/90 hover:bg-white/10")}
                 >
-                  <Bot className="h-3 w-3" /> Agent
+                  <Bot className="h-3.5 w-3.5" /> Agent
                 </button>
               </span>
+              <span className="flex-1" />
               {/* §8 Missions · §6 Memory */}
               <button
                 type="button"
-                onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => setPanel((p) => (p === "missions" ? null : "missions"))}
                 aria-label={`Missions and watchers${unread ? ` (${unread} new result${unread === 1 ? "" : "s"})` : ""}`}
                 aria-pressed={panel === "missions"}
                 title="Missions & watchers"
-                className={cn("relative rounded-md p-1.5 hover:bg-white/20", panel === "missions" && "bg-white/25")}
+                className={cn("relative shrink-0 rounded-lg p-1.5 hover:bg-white/20 focus-ring", panel === "missions" && "bg-white/25")}
               >
                 <CalendarClock className="h-4 w-4" />
                 {unread > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-[14px] rounded-full bg-red-500 px-1 text-[9px] leading-[14px] text-white">{unread > 9 ? "9+" : unread}</span>}
               </button>
               <button
                 type="button"
-                onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => setPanel((p) => (p === "memory" ? null : "memory"))}
                 aria-label="What IRIS remembers"
                 aria-pressed={panel === "memory"}
                 title="Memory"
-                className={cn("mr-1 rounded-md p-1.5 hover:bg-white/20", panel === "memory" && "bg-white/25")}
+                className={cn("shrink-0 rounded-lg p-1.5 hover:bg-white/20 focus-ring", panel === "memory" && "bg-white/25")}
               >
                 <Brain className="h-4 w-4" />
               </button>
               {/* §14 locale picker */}
-              <select
-                value={locale}
-                onChange={(e) => setLocale(e.target.value)}
-                onPointerDown={(e) => e.stopPropagation()}
-                title="Voice language"
-                aria-label="Voice language"
-                className="mr-1 rounded-md bg-white/15 px-1.5 py-1 text-[11px] text-white focus-ring [&>option]:text-foreground"
-              >
-                {SVAP_LOCALES.map((l) => (
-                  <option key={l.value} value={l.value}>{l.label}</option>
-                ))}
-              </select>
-              <GripVertical className="h-4 w-4 text-white/60" aria-hidden="true" />
-              <button onClick={() => setOpen(false)} className="rounded-lg p-1.5 hover:bg-white/20" aria-label="Close">
-                <X className="h-4 w-4" />
-              </button>
-            </span>
+              <label className="flex min-w-0 shrink items-center gap-1 rounded-lg bg-white/15 pl-2 text-xs" title="Voice language">
+                <Globe className="h-3.5 w-3.5 shrink-0 text-white/80" aria-hidden="true" />
+                <select
+                  value={locale}
+                  onChange={(e) => setLocale(e.target.value)}
+                  aria-label="Voice language"
+                  className="min-w-0 max-w-[8.5rem] cursor-pointer truncate bg-transparent py-1 pr-1 text-xs text-white outline-none focus-ring [&>option]:text-foreground"
+                >
+                  {SVAP_LOCALES.map((l) => (
+                    <option key={l.value} value={l.value}>{l.label}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
           </div>
 
           {/* Messages */}
@@ -626,11 +659,11 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
               messages.map((m) => (
                 <div key={m.id} className={cn("flex items-end gap-2", m.role === "user" ? "justify-end" : "justify-start")}>
                   {m.role === "assistant" && (
-                    <IrisAvatar size={24} />
+                    <IrisAvatar size={24} className="shrink-0" />
                   )}
                   <div
                     className={cn(
-                      "max-w-[80%] rounded-2xl px-3.5 py-2.5 text-sm shadow-sm",
+                      "min-w-0 max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm shadow-sm [overflow-wrap:anywhere]",
                       m.role === "user" ? "rounded-br-sm bg-accent text-accent-foreground" : "rounded-bl-sm bg-surface text-foreground",
                     )}
                   >
@@ -711,7 +744,7 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
               {reading && <span className="text-muted">Reading…</span>}
             </div>
           )}
-          <form onSubmit={(e) => { e.preventDefault(); send(); }} className="flex items-center gap-1.5 border-t border-border bg-surface p-3">
+          <form onSubmit={(e) => { e.preventDefault(); send(); }} className="flex shrink-0 items-center gap-1.5 border-t border-border bg-surface p-2.5 sm:p-3">
             <input
               ref={fileRef}
               type="file"
@@ -726,7 +759,7 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
               disabled={pending || reading}
               title="Attach Excel, CSV, Word, PDF, PowerPoint, text or images — read as data"
               aria-label="Attach files"
-              className="flex h-10 w-8 items-center justify-center rounded-xl text-muted hover:text-foreground disabled:opacity-50"
+              className="flex h-10 w-8 shrink-0 items-center justify-center rounded-xl text-muted hover:text-foreground disabled:opacity-50"
             >
               <Paperclip className="h-4 w-4" />
             </button>
@@ -735,7 +768,7 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
               onChange={(e) => setInput(e.target.value)}
               placeholder={mic.listening ? "Listening…" : mode === "chat" ? "Ask anything (Chat mode is read-only)…" : "Ask, say where to go, or what to do…"}
               disabled={pending}
-              className="h-10 flex-1 rounded-xl border border-border bg-surface-2 px-3.5 text-sm focus-ring"
+              className="h-10 min-w-0 flex-1 rounded-xl border border-border bg-surface-2 px-3 text-sm focus-ring"
             />
             {mic.supported && (
               <button
@@ -744,7 +777,7 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
                 title={mic.listening ? "Stop voice mode (Esc)" : "Hands-free voice (Space): speak and it sends automatically"}
                 aria-label={mic.listening ? "Stop voice mode" : "Start voice mode"}
                 aria-pressed={mic.listening}
-                className={cn("flex h-10 w-10 items-center justify-center rounded-xl border border-border", mic.listening ? "bg-accent text-accent-foreground" : "text-muted hover:text-foreground")}
+                className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border", mic.listening ? "bg-accent text-accent-foreground" : "text-muted hover:text-foreground")}
               >
                 {mic.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
               </button>
@@ -756,13 +789,13 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
                 title={voiceMode === "talk" ? "Talk mode: every answer is spoken and the mic re-opens (click for Text)" : "Text mode: answers are not spoken (click for Talk)"}
                 aria-label={voiceMode === "talk" ? "Switch to Text mode" : "Switch to Talk mode"}
                 aria-pressed={voiceMode === "talk"}
-                className={cn("flex h-10 items-center gap-1 rounded-xl border border-border px-2 text-[11px]", voiceMode === "talk" ? "bg-accent text-accent-foreground" : "text-muted hover:text-foreground")}
+                className={cn("flex h-10 shrink-0 items-center gap-1 rounded-xl border border-border px-2.5 text-[11px]", voiceMode === "talk" ? "bg-accent text-accent-foreground" : "text-muted hover:text-foreground")}
               >
                 {voiceMode === "talk" ? <Volume2 className="h-4 w-4" /> : <Keyboard className="h-4 w-4" />}
-                {voiceMode === "talk" ? "Talk" : "Text"}
+                <span className="hidden sm:inline">{voiceMode === "talk" ? "Talk" : "Text"}</span>
               </button>
             )}
-            <button type="submit" disabled={pending || reading || (!input.trim() && !attached.length)} className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground disabled:opacity-50">
+            <button type="submit" aria-label="Send" disabled={pending || reading || (!input.trim() && !attached.length)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground disabled:opacity-50">
               <Send className="h-4 w-4" />
             </button>
           </form>
