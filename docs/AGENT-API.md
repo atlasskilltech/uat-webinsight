@@ -49,7 +49,7 @@ only*. Individual areas:
 | `operations.read` | Backend & server | Server/asset inventory, monitor state, SSL expiry, operations log. |
 | `competitors.read` | Competitors | Structured competitor research (observations vs assumptions). |
 | `reports.read` | Reports | Generated weekly/monthly reports and their snapshots. |
-| `settings.read` | Site & integrations | Website property and integration connection status (no secrets). |
+| `settings.read` | Site & integrations | Website property and integration connection status (no secrets). **Admins only:** a non-admin acting user is refused it (and the in-app agent never offers it to them), mirroring the admin-only Settings pages. |
 | `invoices.read` | Invoice Agent (finance) | Invoice counts & outstanding totals, invoices (supplier/customer, amounts, due dates, status), what the Invoice Agent has done, and connected inboxes. No bank details or tokens. Reads the separate `atlas_invoice` database; a delegated key is limited to the organisations the acting user belongs to. |
 
 The API never exposes passwords, OAuth tokens, or other users' personal
@@ -57,13 +57,25 @@ contact details, and it performs **no writes or deletes**.
 
 ---
 
-## Acts as the signed-in user (optional)
+## Acts as the signed-in user (required)
 
-When creating a key you can tick **"Act as the signed-in user"**. Then every
-request must carry `X-IntelligenceOS-User: <email>` (IntelligenceOS sends the
-agent owner's email when the matching box is ticked on the connector). Web
-Insight resolves that email to an **active** user with full access and refuses
-(`403`) otherwise. Leave it off for a single shared read-only connection.
+Every action call must carry `X-IntelligenceOS-User: <email>` (IntelligenceOS
+sends the agent owner's email when "This project acts as the signed-in user" is
+ticked on the connector), and Web Insight answers only with that person's
+permissions. Web Insight resolves the email to an **active** user with full
+access and refuses (`403`) otherwise.
+
+A call that names nobody is **refused**, whatever the key's
+"Act as the signed-in user" setting says (that checkbox no longer relaxes
+anything — a key never acts on its own and is never treated as an admin):
+
+```json
+403 { "error": "IntelligenceOS must name the signed-in user (X-IntelligenceOS-User). Calls without a user are refused.", "code": "USER_REQUIRED" }
+```
+
+**Exempt:** `GET /api/agent-api/manifest` works without the header (it is read
+while an admin connects the project). Without a user it is only the catalogue of
+the key's actions — no user data.
 
 ---
 
@@ -76,7 +88,8 @@ Insight resolves that email to an **active** user with full access and refuses
 - **Rate limited** per key. Requests are logged (`AgentApiLog`) with the key,
   action, acting user, status and timing — shown under *Recent requests*.
 - `401` = bad/expired/revoked key (IntelligenceOS marks the project "Needs
-  attention"); `403` = key valid but not allowed this action/area/user;
+  attention"); `403` = key valid but not allowed this action/area/user, or
+  no user named (`code: "USER_REQUIRED"`);
   `429` = too many requests; `503` = store temporarily unavailable.
 
 ---

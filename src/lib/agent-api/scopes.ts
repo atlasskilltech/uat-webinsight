@@ -73,6 +73,14 @@ export const SCOPES: ScopeDef[] = [
 
 export const SCOPE_IDS: string[] = SCOPES.map((s) => s.id);
 
+/**
+ * Scopes whose data only an ADMIN may read — the agent-side mirror of the
+ * app's admin-only pages (Settings & Integrations, Agent API, User Management;
+ * see ROUTES in src/lib/web-agent/tools.ts). A non-admin acting user is refused
+ * these on the Agent API and never gets them as in-app read tools.
+ */
+export const ADMIN_ONLY_SCOPES: ReadonlySet<string> = new Set(["settings.read"]);
+
 export const SCOPE_MAP: Record<string, ScopeDef> = Object.fromEntries(SCOPES.map((s) => [s.id, s]));
 
 /** Presets offered in the admin UI. "Read everything" is the default. */

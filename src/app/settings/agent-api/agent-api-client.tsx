@@ -236,14 +236,14 @@ export function AgentApiClient({
 
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="flex items-start gap-3 rounded-lg border border-border p-3">
-                <input type="checkbox" name="requireUser" className="mt-0.5 h-4 w-4 accent-[var(--accent)]" />
+                <input type="checkbox" name="requireUser" checked disabled readOnly className="mt-0.5 h-4 w-4 accent-[var(--accent)]" />
                 <span className="min-w-0">
                   <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                    <UserCog className="h-3.5 w-3.5" /> Act as the signed-in user
+                    <UserCog className="h-3.5 w-3.5" /> Act as the signed-in user (always required)
                   </span>
                   <span className="block text-xs text-muted-2">
                     Every request must name a Web Insight user (their email) and is limited to what that user may see.
-                    Tick the matching box in IntelligenceOS too.
+                    A request that names nobody is refused.
                   </span>
                 </span>
               </label>
@@ -290,11 +290,9 @@ export function AgentApiClient({
                     <TD>
                       <div className="font-medium text-foreground">{k.name}</div>
                       <div className="flex flex-wrap gap-1 pt-1">
-                        {k.requireUser && (
-                          <Badge tone="info">
-                            <UserCog className="h-3 w-3" /> Acts as user
-                          </Badge>
-                        )}
+                        <Badge tone="info">
+                          <UserCog className="h-3 w-3" /> Acts as user (always)
+                        </Badge>
                         {k.allowedIps && <Badge tone="neutral">IP-restricted</Badge>}
                       </div>
                     </TD>

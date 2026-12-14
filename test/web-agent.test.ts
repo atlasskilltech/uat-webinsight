@@ -82,6 +82,11 @@ describe("tool scoping", () => {
     expect(names).toContain("read_invoice_forwarding"); // dashboard counts (detected/forwarded)
   });
 
+  it("admin-only read tools (settings.read) only for an admin", () => {
+    expect(toolsFor(fullAdmin).map((t) => t.name)).toContain("read_site_overview");
+    expect(toolsFor(fullUser).map((t) => t.name)).not.toContain("read_site_overview");
+  });
+
   it("navigate enum is access- and admin-scoped", () => {
     const navAdmin = toolsFor(fullAdmin).find((t) => t.name === "navigate")!;
     const enumAdmin = ((navAdmin.inputSchema.properties as Record<string, { enum: string[] }>).to).enum;

@@ -38,7 +38,7 @@ export async function createKeyAction(_prev: KeyFormState, formData: FormData): 
   const scopes = normaliseScopes(formData.getAll("scopes").map((s) => String(s)));
   if (!scopes.length) return { status: "error", message: "Choose at least one thing this key can read." };
 
-  const requireUser = formData.get("requireUser") === "on";
+  const requireUser = true; // always required: the agent API refuses calls that name no user
   const allowedIps = String(formData.get("allowedIps") ?? "").trim() || null;
 
   const expiry = parseExpiry(String(formData.get("expiresAt") ?? ""));

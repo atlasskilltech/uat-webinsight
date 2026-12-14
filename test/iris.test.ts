@@ -91,7 +91,9 @@ const { allowedActions } = await import("@/lib/agent-api/actions");
 const { resetBrainCache } = await import("@/lib/iris/brain");
 const { toolsFor } = await import("@/lib/web-agent/tools");
 
-function req(path: string, { user }: { user?: string } = {}) {
+// Every Agent API action call names a person (owner rule: no user → 403 USER_REQUIRED).
+const ADMIN = "boss@x.com";
+function req(path: string, { user = ADMIN }: { user?: string | null } = {}) {
   const headers: Record<string, string> = { authorization: `Bearer ${KEY}` };
   if (user) headers["x-intelligenceos-user"] = user;
   return new Request(`https://insight.example/api/agent-api${path}`, { headers });
@@ -99,7 +101,7 @@ function req(path: string, { user }: { user?: string } = {}) {
 
 beforeEach(() => {
   S.scopes = ["overview.read", "work.read", "issues.read"];
-  S.users = [];
+  S.users = [{ email: ADMIN, name: "Boss", role: "admin", status: "active", accessScope: "full" }];
   S.apiLog = [];
   S.sqlSeen = [];
   resetBrainCache();

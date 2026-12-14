@@ -17,14 +17,26 @@ import { IRIS } from "@/lib/iris/persona";
  *   GET  <base>/manifest   → the actions THIS key (and user) may use
  *   GET  <base><path>      → one action's data
  *
- * Every request re-checks the key, its scopes, expiry, revocation and (when the
- * key "acts as the signed-in user") the acting user's own access.
+ * Every request re-checks the key, its scopes, expiry, revocation and the
+ * acting user's own access.
+ *
+ * Owner rule (Dec 2026): every call that reads data must name a person in
+ * `X-IntelligenceOS-User`, and the portal acts only with that person's
+ * permissions. A call naming nobody is refused with 403 `USER_REQUIRED` —
+ * never treated as an administrator — WHATEVER the key's stored `requireUser`
+ * flag says (the flag is now ignored here; the column stays as-is).
+ * Exempt: `GET /manifest` (a catalogue of the key's actions, no user data).
  */
 
 export const SPEC = "atlas-agent-api/1";
 export const PROJECT_NAME = "Atlas Web Insight";
 const USER_HEADER = "x-intelligenceos-user";
 const TZ_HEADER = "x-intelligenceos-timezone";
+
+/** Refusal for a call that names no person (owner rule). */
+export const USER_REQUIRED_CODE = "USER_REQUIRED";
+export const USER_REQUIRED_MESSAGE =
+  "IntelligenceOS must name the signed-in user (X-IntelligenceOS-User). Calls without a user are refused.";
 
 export interface HandlerResult {
   status: number;
@@ -165,13 +177,11 @@ export async function handleAgentRequest(req: Request, segs: string[], method: s
     };
   }
 
-  // 4. Action calls. "Acts as the signed-in user" keys must name a user.
-  if (key.requireUser && !userEmail) {
-    await log(403, { keyId: key.id, error: "Key requires a user but none was supplied" });
-    return {
-      status: 403,
-      body: { error: "This connection acts as the signed-in user, but no user was supplied." },
-    };
+  // 4. Action calls. EVERY action call must name a user — regardless of the
+  //    key's `requireUser` flag. No user is never "the admin connecting".
+  if (!user) {
+    await log(403, { keyId: key.id, error: "No user named (USER_REQUIRED)" });
+    return { status: 403, body: { error: USER_REQUIRED_MESSAGE, code: USER_REQUIRED_CODE } };
   }
 
   const allowed = new Set(allowedActions(key.scopes, user).map((a) => a.id));

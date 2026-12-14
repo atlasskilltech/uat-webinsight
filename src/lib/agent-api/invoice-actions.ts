@@ -9,18 +9,19 @@ import type { Action } from "./actions";
  * iQuery and reuse its models. Money is kept as DECIMAL strings (never parsed
  * through a JS float) with its currency.
  *
- * Multi-tenancy: invoice data belongs to organizations. A key with no acting
- * user (the admin connecting) sees every organization; a delegated key (acts as
- * the signed-in user) is limited to the organizations that user is an active
- * member of — matching the app's own finance access. Bank details, tokens and
- * other secrets are never exposed.
+ * Multi-tenancy: invoice data belongs to organizations. Over the Agent API
+ * every call names a user (the handler refuses one that doesn't —
+ * USER_REQUIRED), so a call is limited to the organizations that user is an
+ * active member of — matching the app's own finance access. `user = null`
+ * (every organization) is reachable only from internal in-app callers running
+ * as full-access staff. Bank details, tokens and other secrets are never exposed.
  */
 
 const INCOMING = "incoming";
 const OUTGOING = "outgoing";
 const DIRECTIONS = [INCOMING, OUTGOING] as const;
 
-/** Org ids this request may read: null = all (admin key); [] = none (403). */
+/** Org ids this request may read: null = all (internal in-app full-access only); [] = none (403). */
 async function allowedOrgIds(user: AgentUser | null): Promise<string[] | null> {
   if (!user) return null;
   const rows = await iQuery<{ organization_id: string }>(

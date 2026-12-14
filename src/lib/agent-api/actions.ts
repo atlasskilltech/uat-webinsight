@@ -33,7 +33,7 @@ import {
   todayUtc,
   addDays,
 } from "./common";
-import { SCOPE_MAP } from "./scopes";
+import { ADMIN_ONLY_SCOPES, SCOPE_MAP } from "./scopes";
 import { INVOICE_ACTIONS } from "./invoice-actions";
 import { IRIS_ACTIONS } from "./iris-actions";
 
@@ -598,13 +598,17 @@ export const ACTIONS: Action[] = [
 
 /**
  * Whether a delegated user may use `action`.
- *  - No user (the admin connecting with the key): everything the key allows.
+ *  - No user: only reachable from internal, in-app callers (the Agent API
+ *    handler refuses a call that names nobody — USER_REQUIRED — before this).
+ *  - Admin-only scopes (ADMIN_ONLY_SCOPES, e.g. `settings.read`): admins only,
+ *    mirroring the app's admin-only pages.
  *  - Invoice Agent reads (`invoices.read`): any active user — a full-access user
  *    OR an Invoice-Agent-only user (matching the app's own access model).
  *  - All other (website) reads: full-access users only.
  */
 export function userCanUse(user: AgentUser | null, action: Action): boolean {
   if (!user) return true;
+  if (ADMIN_ONLY_SCOPES.has(action.scope) && user.role !== "admin") return false;
   if (action.scope === "invoices.read") return true;
   return user.accessScope === "full";
 }

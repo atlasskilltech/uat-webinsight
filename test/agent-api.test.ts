@@ -56,7 +56,7 @@ vi.mock("@/lib/db", () => ({
 // Minimal invoice-DB mock so invoice actions can run in routing tests.
 vi.mock("@/lib/invoice/db", () => ({
   iQuery: vi.fn(async (sql: string) => {
-    if (sql.includes("organization_members")) return [];
+    if (sql.includes("organization_members")) return [{ organization_id: "org1" }];
     if (sql.includes("agent_runs")) return [{ id: "r1", status: "succeeded", instruction: "x", started_at: new Date(), finished_at: null, organisation: "Org" }];
     if (sql.includes("agent_activity_logs")) return [{ event: "e", summary: "s", organisation: "Org", created_at: new Date() }];
     return []; // `invoices` etc. → empty (get_invoice → 404)
@@ -69,7 +69,9 @@ const { handleAgentRequest } = await import("@/lib/agent-api/handler");
 const { ensureTables } = await import("@/lib/agent-api/repo");
 const db = await import("@/lib/db");
 
-function req(path: string, { key = KEY, user }: { key?: string | null; user?: string } = {}) {
+// Every action call names a person (owner rule). `user: null` sends no header.
+const STAFF = "staff@x.com";
+function req(path: string, { key = KEY, user = STAFF }: { key?: string | null; user?: string | null } = {}) {
   const headers: Record<string, string> = {};
   if (key) headers.authorization = `Bearer ${key}`;
   if (user) headers["x-intelligenceos-user"] = user;
@@ -82,7 +84,10 @@ beforeEach(() => {
   state.keyRow.requireUser = false;
   state.keyRow.allowedIps = null;
   state.keyRow.expiresAt = null;
-  state.users = [];
+  state.users = [
+    { email: STAFF, name: "Staff", role: "user", status: "active", accessScope: "full" },
+    { email: "boss@x.com", name: "Boss", role: "admin", status: "active", accessScope: "full" },
+  ];
 });
 
 describe("key helpers", () => {
@@ -135,8 +140,14 @@ describe("scopes + actions catalogue", () => {
     expect(fullActions.length).toBeGreaterThan(invoiceActions.length);
     expect(invoiceActions.length).toBeGreaterThan(0);
     expect(invoiceActions.every((a) => a.scope === "invoices.read")).toBe(true);
-    // The admin (no user) sees everything the key allows, invoices included.
+    // Internal callers with no user (never the Agent API) still see the full catalogue.
     expect(allowedActions(SCOPE_IDS, null).some((a) => a.scope === "invoices.read")).toBe(true);
+  });
+  it("admin-only scopes (settings.read) are refused for a non-admin user, allowed for an admin", () => {
+    const user = { email: "a@x.com", name: "A", role: "user" as const, accessScope: "full" as const };
+    const admin = { ...user, role: "admin" as const };
+    expect(allowedActions(SCOPE_IDS, user).some((a) => a.scope === "settings.read")).toBe(false);
+    expect(allowedActions(SCOPE_IDS, admin).some((a) => a.scope === "settings.read")).toBe(true);
   });
 });
 
@@ -197,10 +208,43 @@ describe("handler", () => {
     expect(one.status).toBe(404);
   });
 
+  it("refuses every action call that names no user (403 USER_REQUIRED), even when the key's requireUser is off", async () => {
+    state.keyRow.requireUser = false;
+    state.keyRow.scopes = SCOPE_IDS;
+    for (const a of ACTIONS) {
+      const path = a.path.replace(/\{(\w+)\}/g, "X1");
+      const segs = path.split("/").filter(Boolean);
+      const r = await handleAgentRequest(req(path, { user: null }), segs, a.method);
+      expect(r.status, a.id).toBe(403);
+      expect(r.body, a.id).toEqual({
+        error: "IntelligenceOS must name the signed-in user (X-IntelligenceOS-User). Calls without a user are refused.",
+        code: "USER_REQUIRED",
+      });
+    }
+  });
+
+  it("the manifest stays allowed without a user (exempt, no user data)", async () => {
+    const r = await handleAgentRequest(req("/manifest", { user: null }), ["manifest"], "GET");
+    expect(r.status).toBe(200);
+    expect((r.body as { actions: unknown[] }).actions.length).toBeGreaterThan(0);
+    expect(r.body).not.toHaveProperty("user");
+  });
+
+  it("a named user is scoped: non-admin is refused settings.read (403), admin may use it", async () => {
+    state.keyRow.scopes = ["settings.read"];
+    const asStaff = await handleAgentRequest(req("/site/overview"), ["site", "overview"], "GET");
+    expect(asStaff.status).toBe(403);
+    expect(asStaff.body).not.toHaveProperty("code");
+    const manifest = await handleAgentRequest(req("/manifest"), ["manifest"], "GET");
+    expect((manifest.body as { actions: Array<{ id: string }> }).actions).toEqual([]);
+    const asAdmin = await handleAgentRequest(req("/site/overview", { user: "boss@x.com" }), ["site", "overview"], "GET");
+    expect(asAdmin.status).toBe(200);
+  });
+
   it("acts-as-user: unknown user 403, active full-access user allowed", async () => {
     state.keyRow.requireUser = true;
     // No user supplied on an action call → 403.
-    expect((await handleAgentRequest(req("/tasks"), ["tasks"], "GET")).status).toBe(403);
+    expect((await handleAgentRequest(req("/tasks", { user: null }), ["tasks"], "GET")).status).toBe(403);
     // Unknown user → 403.
     expect(
       (await handleAgentRequest(req("/tasks", { user: "ghost@x.com" }), ["tasks"], "GET")).status,
