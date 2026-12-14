@@ -53,7 +53,48 @@ only*. Individual areas:
 | `invoices.read` | Invoice Agent (finance) | Invoice counts & outstanding totals, invoices (supplier/customer, amounts, due dates, status), what the Invoice Agent has done, and connected inboxes. No bank details or tokens. Reads the separate `atlas_invoice` database; a delegated key is limited to the organisations the acting user belongs to. |
 
 The API never exposes passwords, OAuth tokens, or other users' personal
-contact details, and it performs **no writes or deletes**.
+contact details. With the area scopes above it performs **no writes or
+deletes**; writes need the opt-in Full access scope below.
+
+---
+
+## Full access (optional): let IntelligenceOS make changes
+
+A key is **read-only** unless an admin turns on **Full access** for it
+(scope `actions.write`). In **Settings → Agent API**, each active key has a
+**Give full access** / **Make read-only** button. This changes only the key's
+permissions: the key string stays the same, so **IntelligenceOS keeps using the
+key it already has**. Click **Re-check access** in IntelligenceOS afterwards so
+it reloads the manifest.
+
+With Full access the manifest also lists these `POST` actions (`risk: "write"`).
+Params can be sent as a JSON body or in the query string.
+
+| Action | Path | Params | Does |
+|---|---|---|---|
+| `create_task` | `POST /tasks` | `title`*, `description`, `category`, `priority`, `dueDate` | Creates a task in My Work |
+| `add_work_log` | `POST /work-logs` | `summary`*, `category`, `minutes`, `date` | Adds a work-log entry |
+| `record_issue` | `POST /issues` | `title`*, `category`, `severity`, `priority`, `impact`, `recommendedFix`, `urls` | Records a technical SEO issue |
+| `start_audit` | `POST /inspector/audits` | `url`* | Runs a Page Inspector audit |
+| `iris_act` | `POST /iris/act` | `instruction`*, `tz` | IRIS carries out a plain-language instruction at once. Anything that deletes or overwrites data comes back as a proposal instead. |
+| `iris_confirm` | `POST /iris/confirm` | `id`* | Runs a waiting IRIS proposal |
+| `iris_cancel` | `POST /iris/cancel` | `id`* | Cancels a waiting IRIS proposal |
+
+The safety rules still apply:
+
+- **It acts as the named user.** Each write runs as the `X-IntelligenceOS-User`
+  person, through the same server actions and guards as their own click. A call
+  that names nobody gets `USER_REQUIRED`.
+- **The IRIS role policy decides who can make changes**
+  (Settings → IRIS agent → `actions`). If the user's role has changes off,
+  write calls get `403 USER_CANNOT_CHANGE` and the manifest leaves them out.
+  Invoice-only users are always refused.
+- **A read-only key gets `403 KEY_READ_ONLY`** on a write call.
+- **Every change is recorded.** It goes through the IRIS action ledger
+  (`IrisAgentAction`, source `api`) and shows in IRIS activity and the request
+  log.
+- If a change fails it returns an error (`400` for bad params, `422` if the
+  change was refused). It never returns a false "ok".
 
 ---
 
@@ -164,14 +205,15 @@ alone never reveals an area's data.
 | File | Role |
 |---|---|
 | `src/lib/agent-api/keys.ts` | Key generation, hashing, bearer/IP helpers. |
-| `src/lib/agent-api/scopes.ts` | The read-scope catalogue and presets. |
+| `src/lib/agent-api/scopes.ts` | The read-scope catalogue, presets and the opt-in `actions.write` (Full access) scope. |
+| `src/lib/agent-api/write-actions.ts` | Full-access write actions (run as the user via IRIS's write tools + ledger). |
 | `src/lib/agent-api/repo.ts` | `AgentApiKey` / `AgentApiLog` persistence. |
 | `src/lib/agent-api/actions.ts` | The read-only action catalogue + handlers. |
 | `src/lib/agent-api/iris-actions.ts` | `ask_iris`, `iris_brain`, `iris_memory`, `iris_activity`. |
 | `src/lib/iris/` | IRIS persona, redaction, brain, memory scan, activity and ask (`*-core.ts` are pure and unit-tested in `test/iris.test.ts`). |
 | `src/lib/agent-api/handler.ts` | Auth, manifest, routing, logging. |
 | `src/app/api/agent-api/[[...path]]/route.ts` | The HTTP endpoint. |
-| `src/app/settings/agent-api/` | Admin UI to generate/revoke keys. |
+| `src/app/settings/agent-api/` | Admin UI to generate/revoke keys and turn Full access on/off per key. |
 | `db/schema.sql` | `AgentApiKey` + `AgentApiLog` tables. |
 
 The two tables are **created automatically on first use** (`ensureTables()` in

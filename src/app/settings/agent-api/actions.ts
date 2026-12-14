@@ -3,8 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { requireAdmin, isAuthError } from "@/lib/auth/guard";
 import { generateKey, hashKey, keyLast4 } from "@/lib/agent-api/keys";
-import { normaliseScopes } from "@/lib/agent-api/scopes";
-import { createKey, revokeKey, setKeyScopes } from "@/lib/agent-api/repo";
+import { normaliseScopes, FULL_ACCESS_SCOPE, SCOPE_IDS } from "@/lib/agent-api/scopes";
+import { createKey, revokeKey, setKeyScopes, getKey } from "@/lib/agent-api/repo";
 import type { KeyFormState } from "./state";
 
 // NOTE: this is a "use server" file, so it may export ONLY async functions.
@@ -99,5 +99,41 @@ export async function updateScopesAction(_prev: KeyFormState, formData: FormData
   revalidatePath("/settings/agent-api");
   return ok
     ? { status: "success", message: "Access updated. Re-check access in IntelligenceOS to refresh it." }
+    : { status: "error", message: "Could not update that key (it may be revoked)." };
+}
+
+/**
+ * Turn Full access (the `actions.write` scope) on or off for an EXISTING key.
+ * Only the key's permissions change: the key string, its hash, name, expiry
+ * and IP rules stay exactly as they are, so IntelligenceOS keeps working with
+ * the key it already has. The read areas are left untouched.
+ */
+export async function setKeyFullAccessAction(_prev: KeyFormState, formData: FormData): Promise<KeyFormState> {
+  try {
+    await requireAdmin();
+  } catch (e) {
+    return { status: "error", message: isAuthError(e) ? e.message : "Admin access is required." };
+  }
+  const id = String(formData.get("id") ?? "");
+  const on = String(formData.get("on") ?? "") === "1";
+  if (!id) return { status: "error", message: "No key specified." };
+  let key;
+  try {
+    key = await getKey(id);
+  } catch {
+    return { status: "error", message: "Could not load that key. Please try again." };
+  }
+  if (!key || key.revoked) return { status: "error", message: "That key was revoked or does not exist." };
+  const reads = normaliseScopes(key.scopes).filter((s) => SCOPE_IDS.includes(s));
+  if (!reads.length) return { status: "error", message: "This key has no read areas; create a new key instead." };
+  const ok = await setKeyScopes(id, on ? [...reads, FULL_ACCESS_SCOPE] : reads).catch(() => false);
+  revalidatePath("/settings/agent-api");
+  return ok
+    ? {
+        status: "success",
+        message: on
+          ? "Full access is ON for this key (same key — nothing to change in IntelligenceOS). Re-check access in IntelligenceOS to load the new actions."
+          : "This key is read-only again. Re-check access in IntelligenceOS to refresh it.",
+      }
     : { status: "error", message: "Could not update that key (it may be revoked)." };
 }

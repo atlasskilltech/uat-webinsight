@@ -11,7 +11,8 @@ import { createId } from "@/lib/id";
  */
 
 export const PROPOSAL_TTL_MS = 30 * 60_000;
-export type ActionSource = "app" | "voice" | "mcp";
+/** Where a change came from: the app, voice, an MCP client, or the Agent API (IntelligenceOS, Full access). */
+export type ActionSource = "app" | "voice" | "mcp" | "api";
 export type ActionStatus = "proposed" | "running" | "done" | "failed" | "cancelled";
 
 export interface LedgerAction {

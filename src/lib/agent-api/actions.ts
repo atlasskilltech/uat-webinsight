@@ -39,6 +39,8 @@ import { IRIS_ACTIONS } from "./iris-actions";
 
 /**
  * Catalogue of READ-ONLY actions this project exposes to IntelligenceOS.
+ * (The opt-in Full-access WRITE actions live in ./write-actions — never here:
+ * this list is also the in-app IRIS read-tool catalogue.)
  *
  * Each action declares its manifest fields (id, name, description, method,
  * path, risk, params) plus the `scope` a key must hold, and a `run` handler
@@ -73,9 +75,10 @@ export interface Action {
   id: string;
   name: string;
   description: string;
-  method: "GET";
+  /** GET for every read action here; POST only for the Full-access write actions (./write-actions). */
+  method: "GET" | "POST";
   path: string;
-  risk: "read";
+  risk: "read" | "write";
   scope: string;
   params: ActionParam[];
   run: (ctx: ActionContext) => Promise<unknown>;

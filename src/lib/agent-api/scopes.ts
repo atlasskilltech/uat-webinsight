@@ -1,10 +1,16 @@
 /**
  * Scopes a Web Insight admin can grant to an IntelligenceOS key.
  *
- * Every scope here is READ-ONLY: the Agent API exposes information for the
- * IntelligenceOS voice/agents to read and summarise, and never changes or
- * deletes Web Insight data (per the ATLAS Agent API spec's guidance that keys
- * should not be given delete / bulk-export / write rights).
+ * The area scopes (SCOPES) are READ-ONLY: they expose information for the
+ * IntelligenceOS voice/agents to read and summarise.
+ *
+ * One extra, opt-in scope — FULL_ACCESS_SCOPE (`actions.write`) — lets a key
+ * also MAKE CHANGES through IRIS (create tasks, log work, record issues, run
+ * audits, act on plain-language instructions). It is never part of SCOPE_IDS
+ * or the "Read everything" preset: an admin switches it on per key (Settings →
+ * Agent API → "Full access"), which changes the key's permissions, never the
+ * key itself. Every change still runs AS the named user and passes the same
+ * role policy and server-action guards as that user's own click.
  *
  * This module is intentionally free of `server-only` so both the API handler
  * and the client-side admin UI can import the catalogue.
@@ -71,7 +77,24 @@ export const SCOPES: ScopeDef[] = [
   },
 ];
 
+/** The read-only area scopes (what in-app IRIS and the brain read with). */
 export const SCOPE_IDS: string[] = SCOPES.map((s) => s.id);
+
+/** The opt-in write scope: "Full access — IntelligenceOS may make changes through IRIS". */
+export const FULL_ACCESS_SCOPE = "actions.write";
+
+export const WRITE_SCOPES: ScopeDef[] = [
+  {
+    id: FULL_ACCESS_SCOPE,
+    label: "Full access — make changes",
+    description:
+      "Lets IntelligenceOS make changes through IRIS as the named user: create tasks, log work, record technical issues, run page audits, and carry out plain-language instructions. Only users whose role may make changes in IRIS (Settings → IRIS agent) can use it.",
+  },
+];
+
+/** Every scope a key can hold: the read areas, then the write scope. */
+export const KEY_SCOPES: ScopeDef[] = [...SCOPES, ...WRITE_SCOPES];
+export const KEY_SCOPE_IDS: string[] = KEY_SCOPES.map((s) => s.id);
 
 /**
  * Scopes whose data only an ADMIN may read — the agent-side mirror of the
@@ -81,9 +104,9 @@ export const SCOPE_IDS: string[] = SCOPES.map((s) => s.id);
  */
 export const ADMIN_ONLY_SCOPES: ReadonlySet<string> = new Set(["settings.read"]);
 
-export const SCOPE_MAP: Record<string, ScopeDef> = Object.fromEntries(SCOPES.map((s) => [s.id, s]));
+export const SCOPE_MAP: Record<string, ScopeDef> = Object.fromEntries(KEY_SCOPES.map((s) => [s.id, s]));
 
-/** Presets offered in the admin UI. "Read everything" is the default. */
+/** Presets offered in the admin UI. "Read everything" (read-only) is the default. */
 export const PRESETS: Record<string, { label: string; scopes: string[] }> = {
   read_all: { label: "Read everything (recommended)", scopes: SCOPE_IDS },
   website_only: {
@@ -98,13 +121,20 @@ export function normaliseScopes(input: unknown): string[] {
   if (Array.isArray(input)) {
     for (const s of input) if (typeof s === "string" && SCOPE_MAP[s]) set.add(s);
   }
-  return SCOPE_IDS.filter((id) => set.has(id));
+  return KEY_SCOPE_IDS.filter((id) => set.has(id));
 }
 
-/** Short "Read only" / "Custom" label for a set of scopes (shown on the key card). */
+/** Whether a key's scopes include Full access (may make changes). */
+export function hasFullAccess(scopes: string[] | null | undefined): boolean {
+  return Array.isArray(scopes) && scopes.includes(FULL_ACCESS_SCOPE);
+}
+
+/** Short access label for a set of scopes (shown on the key card and in the manifest). */
 export function accessLabel(scopes: string[]): string {
   const valid = normaliseScopes(scopes);
-  if (!valid.length) return "No access";
-  if (valid.length === SCOPE_IDS.length) return "Read only (all areas)";
+  const reads = valid.filter((id) => SCOPE_IDS.includes(id));
+  if (hasFullAccess(valid)) return reads.length === SCOPE_IDS.length ? "Full access (all areas)" : "Full access";
+  if (!reads.length) return "No access";
+  if (reads.length === SCOPE_IDS.length) return "Read only (all areas)";
   return "Read only";
 }
