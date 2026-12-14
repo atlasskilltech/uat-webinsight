@@ -124,7 +124,7 @@ export function IrisSettingsClient(props: {
         <CardHeader>
           <CardTitle>Full access</CardTitle>
           <CardDescription>
-            Default OFF. When ON, a SAFE change typed in the app (create a task, log work, record an issue, run an audit) runs at once instead of waiting for Confirm. Voice turns, MCP clients, unattended missions and destructive actions ALWAYS ask.
+            Default OFF. When ON, a SAFE change typed in the app (create or update tasks, issues, work logs, competitor research, servers, ops log entries and reports, run audits…) runs at once instead of waiting for Confirm. Voice turns, MCP clients, unattended missions and destructive actions ALWAYS ask.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex items-center gap-3">

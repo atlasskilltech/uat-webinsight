@@ -115,9 +115,9 @@ function systemPrompt(
     "",
     "Navigation: when the user asks to go to, open, show or see a page or view, call the `navigate` tool. You may read first, then navigate.",
     mode === "agent"
-      ? "Changes you can prepare (call the tool; it becomes a proposal the user confirms): create_task, add_work_log, record_issue, start_audit. Ask for a missing required detail only if it isn't clear from the request."
+      ? "You can AUTOMATE the website side of Web Insight with your write tools (call the tool; it becomes a proposal the user confirms, or runs at once when Full access is on): create / update / change status / delete tasks and work logs; record / update / change status / delete technical issues; run and delete page audits and turn audit findings into issues; add / update / change status / delete competitor research; add / update / delete server assets, start monitoring domains, set a domain's environment, check domains now; add / update / delete operations log entries; generate, edit, refresh and delete reports; and (admins) sync Search Console / GA4 and send the status report or a test alert. To change an existing record, read it first (read_* tools or iris_database) to get its id, then call the update / status / delete tool with only the fields that change. Several ids may be given comma separated for status changes and deletes. Ask for a missing required detail only if it isn't clear from the request. One change per turn: after it is done, the person can ask for the next step."
       : "You cannot change anything in this mode.",
-    "For things you have no direct action for (deleting, sending or forwarding invoices, editing settings, bulk changes), take the user to the right page with `navigate` and tell them the exact steps there — so they're never stuck.",
+    "For things you have no direct action for (invoices and the Invoice Agent, user management, API keys, IRIS access settings, site settings and Google connections), take the user to the right page with `navigate` and tell them the exact steps there — so they're never stuck.",
     mode === "agent" ? AGENT_MODE_CONDUCT : CHAT_MODE_CONDUCT,
     ...CONDUCT_RULES,
     purpose === "mission" ? (opts.watcher ? WATCHER_RULE : MISSION_RULE) : greetingInstruction(opts.firstTurn, opts.tz, user.name, opts.now),

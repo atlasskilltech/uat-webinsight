@@ -67,18 +67,30 @@ permissions: the key string stays the same, so **IntelligenceOS keeps using the
 key it already has**. Click **Re-check access** in IntelligenceOS afterwards so
 it reloads the manifest.
 
-With Full access the manifest also lists these `POST` actions (`risk: "write"`).
-Params can be sent as a JSON body or in the query string.
+With Full access the manifest also lists `POST` actions (`risk: "write"`), one
+for each IRIS write tool (`src/lib/web-agent/write-tools.ts`). This is the same
+catalogue in-app IRIS uses in Agent mode. Params can be sent as a JSON body or
+in the query string.
 
-| Action | Path | Params | Does |
-|---|---|---|---|
-| `create_task` | `POST /tasks` | `title`*, `description`, `category`, `priority`, `dueDate` | Creates a task in My Work |
-| `add_work_log` | `POST /work-logs` | `summary`*, `category`, `minutes`, `date` | Adds a work-log entry |
-| `record_issue` | `POST /issues` | `title`*, `category`, `severity`, `priority`, `impact`, `recommendedFix`, `urls` | Records a technical SEO issue |
-| `start_audit` | `POST /inspector/audits` | `url`* | Runs a Page Inspector audit |
-| `iris_act` | `POST /iris/act` | `instruction`*, `tz` | IRIS carries out a plain-language instruction at once. Anything that deletes or overwrites data comes back as a proposal instead. |
-| `iris_confirm` | `POST /iris/confirm` | `id`* | Runs a waiting IRIS proposal |
-| `iris_cancel` | `POST /iris/cancel` | `id`* | Cancels a waiting IRIS proposal |
+| Area | Actions (path) |
+|---|---|
+| Tasks & work log | `create_task` (`/tasks`), `update_task` (`/tasks/update`), `set_task_status` (`/tasks/status`), `delete_task` (`/tasks/delete`), `add_work_log` (`/work-logs`), `delete_work_log` (`/work-logs/delete`) |
+| Technical issues | `record_issue` (`/issues`), `update_issue` (`/issues/update`), `set_issue_status` (`/issues/status`), `delete_issue` (`/issues/delete`) |
+| Page Inspector | `start_audit` (`/inspector/audits`), `create_issue_from_finding` (`/inspector/findings/issue`), `delete_audit` (`/inspector/audits/delete`) |
+| Competitors | `add_competitor_research` (`/competitors`), `update_competitor_research` (`/competitors/update`), `set_research_status` (`/competitors/status`), `delete_competitor_research` (`/competitors/delete`) |
+| Backend & server | `add_server_asset` (`/operations/assets`), `update_server_asset` (`/operations/assets/update`), `delete_server_asset` (`/operations/assets/delete`), `add_monitored_domain` (`/operations/domains`), `set_domain_environment` (`/operations/domains/environment`), `check_domains_now` (`/operations/domains/check`), `add_ops_log` (`/operations/logs`), `update_ops_log` (`/operations/logs/update`), `delete_ops_log` (`/operations/logs/delete`) |
+| Reports | `create_report` (`/reports`), `update_report` (`/reports/update`), `regenerate_report` (`/reports/regenerate`), `delete_report` (`/reports/delete`) |
+| Admins only | `sync_google_data` (`/integrations/sync`), `send_test_report` (`/notifications/test-report`), `send_test_alert` (`/notifications/test-alert`) |
+| IRIS | `iris_act` (`/iris/act`, `instruction`*): IRIS carries out a plain-language instruction at once. A delete comes back as a proposal instead. `iris_confirm` / `iris_cancel` (`id`*) run or cancel a waiting proposal. |
+
+- **Update tools change only the fields you send.** The other fields keep their
+  stored values.
+- **Status and delete tools take one or more ids** (comma separated). They
+  report any id that wasn't found.
+- **Some changes are deliberately not offered:** user management, API keys and
+  MCP tokens, the IRIS access policy and Full-access switch, site settings,
+  Google connections, and the Invoice Agent. The agent must never widen its own
+  or anyone else's access.
 
 The safety rules still apply:
 
@@ -206,7 +218,8 @@ alone never reveals an area's data.
 |---|---|
 | `src/lib/agent-api/keys.ts` | Key generation, hashing, bearer/IP helpers. |
 | `src/lib/agent-api/scopes.ts` | The read-scope catalogue, presets and the opt-in `actions.write` (Full access) scope. |
-| `src/lib/agent-api/write-actions.ts` | Full-access write actions (run as the user via IRIS's write tools + ledger). |
+| `src/lib/web-agent/write-tools.ts` | IRIS's write-tool catalogue (app, MCP and Agent API). |
+| `src/lib/agent-api/write-actions.ts` | Full-access API actions built from that catalogue, run as the user through the IRIS ledger. |
 | `src/lib/agent-api/repo.ts` | `AgentApiKey` / `AgentApiLog` persistence. |
 | `src/lib/agent-api/actions.ts` | The read-only action catalogue + handlers. |
 | `src/lib/agent-api/iris-actions.ts` | `ask_iris`, `iris_brain`, `iris_memory`, `iris_activity`. |
