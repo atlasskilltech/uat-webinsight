@@ -8,6 +8,12 @@ import { createId } from "@/lib/id";
  * expiry). Confirm CLAIMS it atomically (proposed → running, only for the
  * requester, only before expiry) so a double click / two tabs run it once, and
  * the stored args — never anything the client re-sends — are what runs.
+ *
+ * Time: `expiresAt` is written from JS (the pool uses timezone "Z", so as
+ * UTC). Every expiry check therefore compares against a JS Date passed as a
+ * parameter — encoded the same way — and NEVER against MySQL NOW(), which is
+ * in the database server's own time zone (e.g. IST, +05:30) and would make a
+ * fresh 30-minute proposal look hours old ("no longer waiting").
  */
 
 export const PROPOSAL_TTL_MS = 30 * 60_000;
@@ -88,10 +94,10 @@ export async function proposeAction(input: { requesterEmail: string; tool: strin
 }
 
 /** Atomically claim a live proposal for its requester. null = not claimable. */
-export async function claimAction(id: string, requesterEmail: string): Promise<LedgerAction | null> {
+export async function claimAction(id: string, requesterEmail: string, now = new Date()): Promise<LedgerAction | null> {
   const res = await execute(
-    "UPDATE `IrisAgentAction` SET `status` = 'running', `decidedAt` = NOW(3) WHERE `id` = ? AND LOWER(`requesterEmail`) = LOWER(?) AND `status` = 'proposed' AND `expiresAt` > NOW(3)",
-    [id, requesterEmail],
+    "UPDATE `IrisAgentAction` SET `status` = 'running', `decidedAt` = ? WHERE `id` = ? AND LOWER(`requesterEmail`) = LOWER(?) AND `status` = 'proposed' AND `expiresAt` > ?",
+    [now, id, requesterEmail, now],
   );
   if (res.affectedRows !== 1) return null;
   const row = await queryOne<Row>("SELECT * FROM `IrisAgentAction` WHERE `id` = ? LIMIT 1", [id]);
@@ -104,8 +110,8 @@ export async function finishAction(id: string, ok: boolean, message: string): Pr
 
 export async function cancelAction(id: string, requesterEmail: string): Promise<boolean> {
   const res = await execute(
-    "UPDATE `IrisAgentAction` SET `status` = 'cancelled', `decidedAt` = NOW(3) WHERE `id` = ? AND LOWER(`requesterEmail`) = LOWER(?) AND `status` = 'proposed'",
-    [id, requesterEmail],
+    "UPDATE `IrisAgentAction` SET `status` = 'cancelled', `decidedAt` = ? WHERE `id` = ? AND LOWER(`requesterEmail`) = LOWER(?) AND `status` = 'proposed'",
+    [new Date(), id, requesterEmail],
   );
   return res.affectedRows === 1;
 }
@@ -114,9 +120,13 @@ export async function listActions(requesterEmail: string, opts: { status?: Actio
   const limit = Math.min(100, Math.max(1, opts.limit ?? 20));
   const rows = await query<Row>(
     "SELECT * FROM `IrisAgentAction` WHERE LOWER(`requesterEmail`) = LOWER(?)" +
-      (opts.status ? " AND `status` = ?" + (opts.status === "proposed" ? " AND `expiresAt` > NOW(3)" : "") : "") +
+      (opts.status ? " AND `status` = ?" + (opts.status === "proposed" ? " AND `expiresAt` > ?" : "") : "") +
       " ORDER BY `createdAt` DESC LIMIT ?",
-    opts.status ? [requesterEmail, opts.status, limit] : [requesterEmail, limit],
+    opts.status
+      ? opts.status === "proposed"
+        ? [requesterEmail, opts.status, new Date(), limit]
+        : [requesterEmail, opts.status, limit]
+      : [requesterEmail, limit],
   );
   return rows.map(fromRow);
 }
