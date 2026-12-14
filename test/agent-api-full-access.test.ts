@@ -158,8 +158,20 @@ describe("Full-access key (same key, scope added)", () => {
     expect(body.key.access).toBe("Full access (all areas)");
     const ids = body.actions.map((a) => a.id);
     expect(ids).toContain("search_tasks");
-    for (const a of WRITE_ACTIONS) expect(ids).toContain(a.id);
+    const adminOnly = new Set(["sync_google_data", "send_test_report", "send_test_alert"]);
+    for (const a of WRITE_ACTIONS) expect(ids.includes(a.id), a.id).toBe(!adminOnly.has(a.id));
+    // An admin gets the admin-only ones too.
+    const adminIds = await manifestIds("boss@x.com");
+    for (const a of WRITE_ACTIONS) expect(adminIds, a.id).toContain(a.id);
     expect(body.actions.find((a) => a.id === "create_task")).toMatchObject({ method: "POST", risk: "write" });
+  });
+
+  it("invoice write actions need invoices.read on the key too", async () => {
+    expect(await manifestIds()).toContain("approve_invoice_forward");
+    state.keyRow.scopes = SCOPE_IDS.filter((x) => x !== "invoices.read").concat(FULL_ACCESS_SCOPE);
+    const ids = await manifestIds();
+    expect(ids).toContain("create_task");
+    expect(ids).not.toContain("approve_invoice_forward");
   });
 
   it("the manifest without a user offers no write actions", async () => {

@@ -6,6 +6,7 @@ import { ApiError, type AgentUser } from "./common";
 import type { Action, ActionParam } from "./actions";
 import { FULL_ACCESS_SCOPE, hasFullAccess } from "./scopes";
 import { IRIS } from "@/lib/iris/persona";
+import { allWriteTools, type WriteTool } from "@/lib/web-agent/write-tools";
 
 /**
  * FULL-ACCESS (write) actions of the Agent API — offered only to a key that
@@ -112,84 +113,48 @@ async function runWriteTool(toolName: string, params: ActionParam[], input: Reco
   });
 }
 
-// ─── Param definitions (mirror IRIS's write tools) ──────────────────
-const PRIORITY = ["low", "medium", "high", "urgent"];
-const SEVERITY = ["low", "medium", "high", "critical"];
-
-const TASK_PARAMS: ActionParam[] = [
-  { name: "title", in: "query", type: "string", required: true, description: "Short task title." },
-  { name: "description", in: "query", type: "string", description: "Details (optional)." },
-  { name: "category", in: "query", type: "string", description: "e.g. seo, content, technical, other." },
-  { name: "priority", in: "query", type: "string", enum: PRIORITY },
-  { name: "dueDate", in: "query", type: "string", description: "Due date, YYYY-MM-DD (optional)." },
-];
-const WORK_LOG_PARAMS: ActionParam[] = [
-  { name: "summary", in: "query", type: "string", required: true, description: "What was done." },
-  { name: "category", in: "query", type: "string", description: "e.g. seo, content, technical, other." },
-  { name: "minutes", in: "query", type: "integer", description: "Minutes spent (optional)." },
-  { name: "date", in: "query", type: "string", description: "Date YYYY-MM-DD (default today)." },
-];
-const ISSUE_PARAMS: ActionParam[] = [
-  { name: "title", in: "query", type: "string", required: true, description: "Issue title." },
-  { name: "category", in: "query", type: "string", description: "e.g. indexing, performance, content, other." },
-  { name: "severity", in: "query", type: "string", enum: SEVERITY },
-  { name: "priority", in: "query", type: "string", enum: PRIORITY },
-  { name: "impact", in: "query", type: "string" },
-  { name: "recommendedFix", in: "query", type: "string" },
-  { name: "urls", in: "query", type: "string", description: "Affected URL(s), comma or newline separated." },
-];
-const AUDIT_PARAMS: ActionParam[] = [
-  { name: "url", in: "query", type: "string", required: true, description: "Full URL to audit, e.g. https://atlasuniversity.edu.in/" },
-];
+// ─── One API action per IRIS write tool (src/lib/web-agent/write-tools.ts) ──
 
 /** Note shown on every write action (manifest description). */
 const AS_USER = "Runs as the named user with their permissions and is recorded in IRIS activity. Ask the person before calling.";
 
+/** Manifest params from a tool's JSON input schema (sent as query string or JSON body). */
+function paramsFrom(tool: WriteTool): ActionParam[] {
+  const schema = tool.inputSchema as { required?: string[]; properties?: Record<string, { type?: string; enum?: string[]; description?: string }> };
+  const required = new Set(schema.required ?? []);
+  return Object.entries(schema.properties ?? {}).map(([name, p]) => ({
+    name,
+    in: "query" as const,
+    type: p.type === "integer" ? "integer" : p.type === "number" ? "number" : p.type === "boolean" ? "boolean" : "string",
+    ...(required.has(name) ? { required: true } : {}),
+    ...(p.enum ? { enum: p.enum } : {}),
+    ...(p.description ? { description: p.description } : {}),
+  }));
+}
+
+function toolAction(tool: WriteTool): Action {
+  const params = paramsFrom(tool);
+  return {
+    id: tool.name,
+    name: tool.title,
+    description:
+      `${tool.description}${tool.destructive ? " This DELETES data permanently." : ""}${tool.adminOnly ? " Admins only." : ""} ${AS_USER}`,
+    method: "POST",
+    path: tool.apiPath,
+    risk: "write",
+    scope: WRITE_SCOPE,
+    params,
+    run: ({ query, user, origin }) => runWriteTool(tool.name, params, query, requireUser(user), origin),
+  };
+}
+
+const TOOL_ACTIONS: Action[] = allWriteTools().map(toolAction);
+const ADMIN_ONLY_IDS: ReadonlySet<string> = new Set(allWriteTools().filter((t) => t.adminOnly).map((t) => t.name));
+/** Write actions that also need a read scope on the key (finance tools need invoices.read). */
+const REQUIRED_SCOPE: ReadonlyMap<string, string> = new Map(allWriteTools().filter((t) => t.requiresScope).map((t) => [t.name, t.requiresScope!]));
+
 export const WRITE_ACTIONS: Action[] = [
-  {
-    id: "create_task",
-    name: "Create a task",
-    description: `Create a new task in My Work. ${AS_USER}`,
-    method: "POST",
-    path: "/tasks",
-    risk: "write",
-    scope: WRITE_SCOPE,
-    params: TASK_PARAMS,
-    run: ({ query, user, origin }) => runWriteTool("create_task", TASK_PARAMS, query, requireUser(user), origin),
-  },
-  {
-    id: "add_work_log",
-    name: "Log work",
-    description: `Add a daily work-log entry (what was done). ${AS_USER}`,
-    method: "POST",
-    path: "/work-logs",
-    risk: "write",
-    scope: WRITE_SCOPE,
-    params: WORK_LOG_PARAMS,
-    run: ({ query, user, origin }) => runWriteTool("add_work_log", WORK_LOG_PARAMS, query, requireUser(user), origin),
-  },
-  {
-    id: "record_issue",
-    name: "Record a technical issue",
-    description: `Record a technical SEO issue in the issue register. ${AS_USER}`,
-    method: "POST",
-    path: "/issues",
-    risk: "write",
-    scope: WRITE_SCOPE,
-    params: ISSUE_PARAMS,
-    run: ({ query, user, origin }) => runWriteTool("record_issue", ISSUE_PARAMS, query, requireUser(user), origin),
-  },
-  {
-    id: "start_audit",
-    name: "Run a page audit",
-    description: `Run a Page Inspector audit (on-page SEO / technical checks) on a URL. ${AS_USER}`,
-    method: "POST",
-    path: "/inspector/audits",
-    risk: "write",
-    scope: WRITE_SCOPE,
-    params: AUDIT_PARAMS,
-    run: ({ query, user, origin }) => runWriteTool("start_audit", AUDIT_PARAMS, query, requireUser(user), origin),
-  },
+  ...TOOL_ACTIONS,
   {
     id: "iris_act",
     name: `Tell ${IRIS.name} to do something`,
@@ -315,5 +280,10 @@ export const WRITE_ACTIONS: Action[] = [
  */
 export async function allowedWriteActions(keyScopes: string[], user: AgentUser | null): Promise<Action[]> {
   if (!hasFullAccess(keyScopes) || !user) return [];
-  return (await mayChange(user)) ? WRITE_ACTIONS : [];
+  if (!(await mayChange(user))) return [];
+  return WRITE_ACTIONS.filter((a) => {
+    if (ADMIN_ONLY_IDS.has(a.id) && user.role !== "admin") return false;
+    const needs = REQUIRED_SCOPE.get(a.id);
+    return !needs || keyScopes.includes(needs);
+  });
 }

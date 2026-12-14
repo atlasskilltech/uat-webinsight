@@ -3,29 +3,13 @@ import { allowedActions, type Action, type ActionParam } from "@/lib/agent-api/a
 import { SCOPE_IDS } from "@/lib/agent-api/scopes";
 import type { AgentUser } from "@/lib/agent-api/common";
 import { isPathAllowedForScope } from "@/lib/auth/access";
-import { createTask, addWorkLog } from "@/app/work/actions";
-import { createIssue } from "@/app/issues/actions";
-import { runAudit } from "@/app/inspector/actions";
-import { idleState } from "@/lib/form-state";
+import { writeToolsFor } from "./write-tools";
 import { IRIS_ACTION_ID_SET } from "@/lib/iris/persona";
 import { type AgentMode, canUseAgentMode } from "./modes";
 import { databaseAllowed, runDatabaseTool, DATABASE_TOOL_DESCRIPTION, DATABASE_TOOL_SCHEMA, type AgentTable } from "./database";
 import { searchDocs } from "./knowledge";
 import { budgetedJson } from "./database-core";
 import { type AgentChart, cleanChart } from "./chart-core";
-
-/** Build a FormData from a flat object, skipping empty values. */
-function formData(obj: Record<string, unknown>): FormData {
-  const f = new FormData();
-  for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined && v !== null && String(v) !== "") f.append(k, String(v));
-  }
-  return f;
-}
-
-function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
 /**
  * Tools for the in-app Web Insight Agent. The READ tools reuse the exact same
@@ -244,7 +228,7 @@ export function toolsFor(user: AgentUser, opts: { mode?: AgentMode; memory?: boo
     // Write actions: only for full-access users the policy allows (the
     // underlying server actions enforce access too). They are PROPOSED, never
     // run directly — see orchestrator.ts.
-    return [navTool, ...(agentAllowed ? writeToolsFor() : []), ...extra, ...readTools];
+    return [navTool, ...(agentAllowed ? writeToolsFor(user) : []), ...extra, ...readTools];
   }
 
   // CHAT mode: read-only. A "do it" request hands off to Agent mode.
@@ -252,7 +236,7 @@ export function toolsFor(user: AgentUser, opts: { mode?: AgentMode; memory?: boo
     extra.push({
       name: "request_agent_mode",
       description:
-        "CHAT mode only: call this when the user asks you to make a change (create a task, log work, record an issue, run an audit…). Nothing is changed; the user is offered a button to switch to Agent mode and re-ask.",
+        "CHAT mode only: call this when the user asks you to make a change (create, update or delete tasks, work logs, issues, audits, competitor research, servers, domains, ops log entries or reports, run an audit or a sync…). Nothing is changed; the user is offered a button to switch to Agent mode and re-ask.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -332,149 +316,8 @@ function memoryTools(user: AgentUser): WebAgentTool[] {
   ];
 }
 
-/** Names of every consequential (write) tool — used by MCP and tests. */
-export const WRITE_TOOL_NAMES = ["create_task", "add_work_log", "record_issue", "start_audit"] as const;
-
-// ─── Write tools (full-access only) ──────────────────────────────
-function str(args: Record<string, unknown>, k: string): string | undefined {
-  const v = args[k];
-  return v === undefined || v === null || v === "" ? undefined : String(v);
-}
-
-function writeToolsFor(): WebAgentTool[] {
-  return [
-    {
-      name: "create_task",
-      consequential: true,
-      readback: (args) => {
-        const title = str(args, "title") ?? "(untitled)";
-        const pri = str(args, "priority");
-        const due = str(args, "dueDate");
-        return `Create a task "${title}"${pri ? ` with ${pri} priority` : ""}${due ? `, due ${due}` : ""}.`;
-      },
-      description:
-        "Create a new task in My Work. Use when the user asks to add/create a task or to-do. Returns the created task; then the user is taken to My Work.",
-      inputSchema: {
-        type: "object",
-        additionalProperties: false,
-        required: ["title"],
-        properties: {
-          title: { type: "string", description: "Short task title" },
-          description: { type: "string" },
-          category: { type: "string", description: "e.g. seo, content, technical, other" },
-          priority: { type: "string", enum: ["low", "medium", "high", "urgent"] },
-          dueDate: { type: "string", description: "Due date, YYYY-MM-DD (optional)" },
-        },
-      },
-      run: async (args) => {
-        const res = await createTask(idleState, formData({
-          title: str(args, "title"),
-          description: str(args, "description"),
-          category: str(args, "category"),
-          priority: str(args, "priority"),
-          dueDate: str(args, "dueDate"),
-        }));
-        return {
-          data: { ok: res.status === "success", message: res.message ?? "", taskId: res.id ?? null },
-          navigate: res.status === "success" ? { path: "/work", label: "My Work" } : undefined,
-        };
-      },
-    },
-    {
-      name: "add_work_log",
-      consequential: true,
-      readback: (args) => {
-        const summary = str(args, "summary") ?? "(no summary)";
-        const mins = str(args, "minutes");
-        const date = str(args, "date");
-        return `Log work: "${summary}"${mins ? ` (${mins} min)` : ""}${date ? ` on ${date}` : ""}.`;
-      },
-      description: "Add a daily work-log entry (what was done). Use when the user wants to log work they did.",
-      inputSchema: {
-        type: "object",
-        additionalProperties: false,
-        required: ["summary"],
-        properties: {
-          summary: { type: "string", description: "What was done" },
-          category: { type: "string", description: "e.g. seo, content, technical, other" },
-          minutes: { type: "integer", description: "Minutes spent (optional)" },
-          date: { type: "string", description: "Date YYYY-MM-DD (defaults to today)" },
-        },
-      },
-      run: async (args) => {
-        const res = await addWorkLog(idleState, formData({
-          summary: str(args, "summary"),
-          category: str(args, "category"),
-          minutes: str(args, "minutes"),
-          date: str(args, "date") ?? todayISO(),
-        }));
-        return {
-          data: { ok: res.status === "success", message: res.message ?? "" },
-          navigate: res.status === "success" ? { path: "/work", label: "My Work" } : undefined,
-        };
-      },
-    },
-    {
-      name: "record_issue",
-      consequential: true,
-      readback: (args) => {
-        const title = str(args, "title") ?? "(untitled)";
-        const sev = str(args, "severity");
-        return `Record an issue "${title}"${sev ? ` (${sev} severity)` : ""}.`;
-      },
-      description: "Record a technical SEO issue in the issue register. Use when the user wants to log/record an issue.",
-      inputSchema: {
-        type: "object",
-        additionalProperties: false,
-        required: ["title"],
-        properties: {
-          title: { type: "string" },
-          category: { type: "string", description: "e.g. indexing, performance, content, other" },
-          severity: { type: "string", enum: ["low", "medium", "high", "critical"] },
-          priority: { type: "string", enum: ["low", "medium", "high", "urgent"] },
-          impact: { type: "string" },
-          recommendedFix: { type: "string" },
-          urls: { type: "string", description: "Affected URL(s), comma or newline separated (optional)" },
-        },
-      },
-      run: async (args) => {
-        const res = await createIssue(idleState, formData({
-          title: str(args, "title"),
-          category: str(args, "category"),
-          severity: str(args, "severity"),
-          priority: str(args, "priority"),
-          impact: str(args, "impact"),
-          recommendedFix: str(args, "recommendedFix"),
-          urls: str(args, "urls"),
-        }));
-        return {
-          data: { ok: res.status === "success", message: res.message ?? "", issueId: res.id ?? null },
-          navigate: res.status === "success" ? { path: "/issues", label: "Technical SEO Issues" } : undefined,
-        };
-      },
-    },
-    {
-      name: "start_audit",
-      consequential: true,
-      readback: (args) => `Run a Page Inspector audit on ${str(args, "url") ?? "(no URL)"}.`,
-      description:
-        "Run a Page Inspector audit on a URL (on-page SEO / technical checks). Use when the user asks to audit, inspect or check a page. Then the user is taken to the audit result.",
-      inputSchema: {
-        type: "object",
-        additionalProperties: false,
-        required: ["url"],
-        properties: { url: { type: "string", description: "Full URL to audit, e.g. https://atlasuniversity.edu.in/" } },
-      },
-      run: async (args) => {
-        const res = await runAudit(idleState, formData({ url: str(args, "url") }));
-        return {
-          data: { ok: res.status === "success", message: res.message ?? "" },
-          navigate: res.status === "success" && res.id ? { path: `/inspector/${res.id}`, label: "Page Inspector" } : undefined,
-        };
-      },
-    },
-  ];
-}
+/** Write tools live in ./write-tools (one catalogue for the app, MCP and the Agent API). */
+export { WRITE_TOOL_NAMES } from "./write-tools";
 
 /** Human-readable catalogue of pages, for the system prompt. */
 export function routeCatalogText(user: AgentUser): string {
