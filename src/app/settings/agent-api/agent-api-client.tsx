@@ -11,6 +11,8 @@ import {
   Link2,
   AlertTriangle,
   UserCog,
+  Unlock,
+  Lock,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/form";
@@ -21,8 +23,8 @@ import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useToast } from "@/components/ui/toast";
 import { fmtDateTime, fmtDate } from "@/lib/dates";
-import { accessLabel, PRESETS, type ScopeDef } from "@/lib/agent-api/scopes";
-import { createKeyAction, revokeKeyAction } from "./actions";
+import { accessLabel, hasFullAccess, PRESETS, SCOPE_IDS, type ScopeDef } from "@/lib/agent-api/scopes";
+import { createKeyAction, revokeKeyAction, setKeyFullAccessAction } from "./actions";
 import { idleKeyState } from "./state";
 
 interface KeyView {
@@ -89,6 +91,7 @@ export function AgentApiClient({
   const toast = useToast();
   const [state, formAction] = useActionState(createKeyAction, idleKeyState);
   const [revokeState, revokeAction] = useActionState(revokeKeyAction, idleKeyState);
+  const [accessState, accessAction] = useActionState(setKeyFullAccessAction, idleKeyState);
   const formRef = useRef<HTMLFormElement>(null);
   const [selected, setSelected] = useState<string[]>(PRESETS.read_all.scopes);
   const [revealedKey, setRevealedKey] = useState<{ key: string; name: string } | null>(null);
@@ -110,6 +113,12 @@ export function AgentApiClient({
     else if (revokeState.status === "error") toast(revokeState.message ?? "Could not revoke the key.", "error");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revokeState]);
+
+  useEffect(() => {
+    if (accessState.status === "success") toast(accessState.message ?? "Access updated.", "success");
+    else if (accessState.status === "error") toast(accessState.message ?? "Could not update the key.", "error");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accessState]);
 
   const toggleScope = (id: string) =>
     setSelected((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]));
@@ -297,15 +306,36 @@ export function AgentApiClient({
                       </div>
                     </TD>
                     <TD>
-                      <Badge tone="accent">{accessLabel(k.scopes)}</Badge>
-                      <div className="pt-1 text-xs text-muted-2">{k.scopes.length} area{k.scopes.length === 1 ? "" : "s"}</div>
+                      <Badge tone={hasFullAccess(k.scopes) ? "warning" : "accent"}>{accessLabel(k.scopes)}</Badge>
+                      {(() => {
+                        const areas = k.scopes.filter((s) => SCOPE_IDS.includes(s)).length;
+                        return (
+                          <div className="pt-1 text-xs text-muted-2">
+                            {areas} area{areas === 1 ? "" : "s"}
+                            {hasFullAccess(k.scopes) ? " · can make changes" : ""}
+                          </div>
+                        );
+                      })()}
                     </TD>
                     <TD>
                       <code className="text-xs text-muted">…{k.keyLast4}</code>
                     </TD>
                     <TD className="text-sm text-muted">{k.lastUsedAt ? fmtDateTime(k.lastUsedAt) : "Never"}</TD>
                     <TD className="text-sm text-muted">{k.expiresAt ? fmtDate(k.expiresAt) : "—"}</TD>
-                    <TD className="text-right">
+                    <TD className="whitespace-nowrap text-right">
+                      <form action={accessAction} className="mr-2 inline">
+                        <input type="hidden" name="id" value={k.id} />
+                        <input type="hidden" name="on" value={hasFullAccess(k.scopes) ? "0" : "1"} />
+                        {hasFullAccess(k.scopes) ? (
+                          <SubmitButton variant="secondary" size="sm" pendingLabel="Saving…">
+                            <Lock className="h-4 w-4" /> Make read-only
+                          </SubmitButton>
+                        ) : (
+                          <SubmitButton variant="secondary" size="sm" pendingLabel="Saving…">
+                            <Unlock className="h-4 w-4" /> Give full access
+                          </SubmitButton>
+                        )}
+                      </form>
                       <form action={revokeAction} className="inline">
                         <input type="hidden" name="id" value={k.id} />
                         <SubmitButton variant="danger" size="sm" pendingLabel="Revoking…">
@@ -340,7 +370,7 @@ export function AgentApiClient({
       <Card>
         <CardHeader>
           <CardTitle>Recent requests</CardTitle>
-          <CardDescription>What IntelligenceOS has read through these keys.</CardDescription>
+          <CardDescription>What IntelligenceOS has read (and, with Full access, changed) through these keys.</CardDescription>
         </CardHeader>
         <CardContent>
           {log.length === 0 ? (

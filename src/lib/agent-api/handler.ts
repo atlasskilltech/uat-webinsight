@@ -3,7 +3,8 @@ import { queryOne } from "@/lib/db";
 import { ACTIONS, allowedActions, publicAction } from "./actions";
 import { ApiError, type AgentUser } from "./common";
 import { bearerKey, hashKey, ipAllowed, normaliseIp, sameHash } from "./keys";
-import { accessLabel } from "./scopes";
+import { accessLabel, hasFullAccess } from "./scopes";
+import { WRITE_ACTIONS, allowedWriteActions } from "./write-actions";
 import { findKeyByHash, insertLog, touchKey, type LogEntry } from "./repo";
 import type { AgentApiKey } from "@/lib/models";
 import { baseUrl } from "@/lib/base-url";
@@ -16,6 +17,9 @@ import { IRIS } from "@/lib/iris/persona";
  *
  *   GET  <base>/manifest   → the actions THIS key (and user) may use
  *   GET  <base><path>      → one action's data
+ *   POST <base><path>      → a Full-access write action (only for a key with
+ *                            the `actions.write` scope; see ./write-actions).
+ *                            Params may come as query string or a JSON body.
  *
  * Every request re-checks the key, its scopes, expiry, revocation and the
  * acting user's own access.
@@ -59,6 +63,39 @@ function rateLimited(keyId: string): boolean {
 function clientIp(req: Request): string {
   const fwd = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   return normaliseIp(fwd || req.headers.get("x-real-ip") || "");
+}
+
+const MAX_BODY_CHARS = 32_000;
+
+/**
+ * A write call's params: the query string, plus any fields of a JSON (or
+ * form-urlencoded) body that the query does not already carry. Values are
+ * stringified. Throws 400/413 on an unreadable or oversized body.
+ */
+async function bodyParams(req: Request): Promise<Record<string, string>> {
+  let raw = "";
+  try {
+    raw = await req.text();
+  } catch {
+    return {};
+  }
+  if (!raw.trim()) return {};
+  if (raw.length > MAX_BODY_CHARS) throw new ApiError(413, "The request body is too large.");
+  const type = (req.headers.get("content-type") ?? "").toLowerCase();
+  if (type.includes("application/x-www-form-urlencoded")) return Object.fromEntries(new URLSearchParams(raw));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new ApiError(400, "The request body must be JSON.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new ApiError(400, "The request body must be a JSON object.");
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    if (v === null || v === undefined) continue;
+    out[k] = typeof v === "object" ? JSON.stringify(v) : String(v);
+  }
+  return out;
 }
 
 function headerSafe(v: string | null): string | null {
@@ -155,9 +192,22 @@ export async function handleAgentRequest(req: Request, segs: string[], method: s
     }
   }
 
+  // Full-access keys: load the live IRIS role policy (who may make changes)
+  // before deciding which write actions to offer. Fails open to the defaults.
+  const fullAccessKey = hasFullAccess(key.scopes);
+  if (fullAccessKey) {
+    try {
+      const { refreshIrisSettings } = await import("@/lib/web-agent/settings-store");
+      await refreshIrisSettings();
+    } catch {
+      /* policy store unavailable: code defaults apply */
+    }
+  }
+  const writeAllowed = fullAccessKey && user ? await allowedWriteActions(key.scopes, user) : [];
+
   // 3. Manifest.
   if (method === "GET" && path === "/manifest") {
-    const actions = allowedActions(key.scopes, user);
+    const actions = [...allowedActions(key.scopes, user), ...writeAllowed];
     await log(200, { keyId: key.id, userEmail, action: "manifest" });
     return {
       status: 200,
@@ -184,7 +234,7 @@ export async function handleAgentRequest(req: Request, segs: string[], method: s
     return { status: 403, body: { error: USER_REQUIRED_MESSAGE, code: USER_REQUIRED_CODE } };
   }
 
-  const allowed = new Set(allowedActions(key.scopes, user).map((a) => a.id));
+  const allowed = new Set([...allowedActions(key.scopes, user), ...writeAllowed].map((a) => a.id));
 
   // Match the path to an action, preferring the MOST specific route: a literal
   // path (e.g. /invoices/agent-activity) beats a parameterised one
@@ -192,7 +242,8 @@ export async function handleAgentRequest(req: Request, segs: string[], method: s
   // params, then longest literal prefix.
   const paramCount = (p: string) => (p.match(/\{/g) ?? []).length;
   const literalLen = (p: string) => p.split("{")[0].length;
-  const matches = ACTIONS.filter((a) => a.method === method && pathMatcher(a.path).test(path)).sort(
+  const catalogue = method === "POST" ? WRITE_ACTIONS : ACTIONS;
+  const matches = catalogue.filter((a) => a.method === method && pathMatcher(a.path).test(path)).sort(
     (a, b) => paramCount(a.path) - paramCount(b.path) || literalLen(b.path) - literalLen(a.path),
   );
 
@@ -205,6 +256,14 @@ export async function handleAgentRequest(req: Request, segs: string[], method: s
     const m = pathMatcher(action.path).exec(path)!;
 
     if (!allowed.has(action.id)) {
+      // A write action refused: say exactly which switch is off.
+      if (action.risk === "write") {
+        const why = !fullAccessKey
+          ? `This key is read-only. An admin can turn on Full access for it in Web Insight → Settings → Agent API (the key itself does not change).`
+          : `${user.email} may not make changes through IRIS (Web Insight → Settings → IRIS agent → access policy).`;
+        await log(403, { keyId: key.id, userEmail, action: action.id, error: fullAccessKey ? "User may not make changes" : "Key is read-only" });
+        return { status: 403, body: { error: why, code: fullAccessKey ? "USER_CANNOT_CHANGE" : "KEY_READ_ONLY" } };
+      }
       await log(403, { keyId: key.id, userEmail, action: action.id, error: "Scope/user not allowed" });
       return { status: 403, body: { error: `This key does not allow "${action.id}".` } };
     }
@@ -213,9 +272,13 @@ export async function handleAgentRequest(req: Request, segs: string[], method: s
     const pathParams = Object.fromEntries(
       Object.entries(m.groups ?? {}).map(([k, v]) => [k, decodeURIComponent(String(v))]),
     );
-    const queryParams = Object.fromEntries(url.searchParams);
+    const queryParams: Record<string, string> = Object.fromEntries(url.searchParams);
 
     try {
+      if (method === "POST") {
+        // Query string wins; the body fills in the rest.
+        for (const [k, v] of Object.entries(await bodyParams(req))) if (!(k in queryParams)) queryParams[k] = v;
+      }
       const data = await action.run({
         path: pathParams,
         query: queryParams,

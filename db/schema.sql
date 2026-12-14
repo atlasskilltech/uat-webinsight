@@ -564,7 +564,7 @@ CREATE TABLE IF NOT EXISTS `IrisAgentAction` (
     `summary` VARCHAR(500) NOT NULL,
     -- proposed | running | done | failed | cancelled
     `status` VARCHAR(16) NOT NULL DEFAULT 'proposed',
-    -- app | voice | mcp
+    -- app | voice | mcp | api
     `source` VARCHAR(16) NOT NULL DEFAULT 'app',
     `resultMessage` VARCHAR(500) NULL,
     `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),

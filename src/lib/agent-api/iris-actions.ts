@@ -75,8 +75,8 @@ export const IRIS_ACTIONS: Action[] = [
       { name: "limit", in: "query", type: "integer", description: "Max recent rows (default 30, max 100)." },
     ],
     run: async ({ query, user, scopes, origin }) => {
-      const { ACTIONS } = await import("./actions");
-      const actionNames = Object.fromEntries(ACTIONS.map((a) => [a.id, a.name]));
+      const [{ ACTIONS }, { WRITE_ACTIONS }] = await Promise.all([import("./actions"), import("./write-actions")]);
+      const actionNames = Object.fromEntries([...ACTIONS, ...WRITE_ACTIONS].map((a) => [a.id, a.name]));
       return getActivity({ query, user, scopes: scopes ?? [], origin: origin ?? null, actionNames });
     },
   },

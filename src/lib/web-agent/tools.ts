@@ -145,7 +145,7 @@ function splitArgs(action: Action, args: Record<string, unknown>): { path: Recor
  * Shared by the in-app agent and IRIS's `ask_iris`.
  */
 export function readToolsFor(user: AgentUser | null, scopes: string[], runUser: AgentUser | null): WebAgentTool[] {
-  const reads = allowedActions(scopes, user).filter((a) => !IRIS_ACTION_ID_SET.has(a.id));
+  const reads = allowedActions(scopes, user).filter((a) => a.risk === "read" && !IRIS_ACTION_ID_SET.has(a.id)); // read tools only, ever
   return reads.map((action) => ({
     name: `read_${action.id}`,
     description: action.description,
