@@ -166,6 +166,14 @@ describe("Full-access key (same key, scope added)", () => {
     expect(body.actions.find((a) => a.id === "create_task")).toMatchObject({ method: "POST", risk: "write" });
   });
 
+  it("invoice write actions need invoices.read on the key too", async () => {
+    expect(await manifestIds()).toContain("approve_invoice_forward");
+    state.keyRow.scopes = SCOPE_IDS.filter((x) => x !== "invoices.read").concat(FULL_ACCESS_SCOPE);
+    const ids = await manifestIds();
+    expect(ids).toContain("create_task");
+    expect(ids).not.toContain("approve_invoice_forward");
+  });
+
   it("the manifest without a user offers no write actions", async () => {
     const ids = await manifestIds(null);
     for (const a of WRITE_ACTIONS) expect(ids).not.toContain(a.id);

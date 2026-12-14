@@ -76,8 +76,9 @@ describe("catalogue", () => {
     expect(WRITE_TOOL_NAMES).toEqual(tools.map((t) => t.name));
   });
 
-  it("every delete is destructive (always asks), and nothing else is", () => {
-    for (const t of allWriteTools()) expect(!!t.destructive, t.name).toBe(t.name.startsWith("delete_"));
+  it("deletes, removals, disconnects and outgoing email always ask (destructive); nothing else does", () => {
+    const alwaysAsk = /^(delete_|remove_|disconnect_)|^approve_invoice_forward$|^forward_invoice_email$/;
+    for (const t of allWriteTools()) expect(!!t.destructive, t.name).toBe(alwaysAsk.test(t.name));
   });
 
   it("keeps the original four tools (create_task, add_work_log, record_issue, start_audit) and their API paths", () => {

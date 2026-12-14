@@ -23,6 +23,7 @@ import {
   REPORT_STATUS_VALUES,
 } from "@/lib/enums";
 import type { WebAgentTool, ToolOutput, NavigateDirective } from "./tools";
+import { invoiceWriteTools } from "./invoice-write-tools";
 
 /**
  * IRIS's WRITE tools — everything the agent can change on the website side of
@@ -43,6 +44,9 @@ import type { WebAgentTool, ToolOutput, NavigateDirective } from "./tools";
  * and in `iris_act`, even with Full access on.
  * `adminOnly: true` = offered to admins only (the server action re-checks).
  *
+ * The Invoice Agent's tools live in ./invoice-write-tools (finance roles per
+ * organisation) and are appended to this catalogue.
+ *
  * Not offered on purpose (security): user management, API keys / MCP tokens,
  * the IRIS access policy and Full-access switch, site settings and Google
  * connections — the agent must never widen its own or anyone's access.
@@ -56,6 +60,8 @@ export interface WriteTool extends WebAgentTool {
   apiPath: string;
   /** Short title for the Agent API manifest. */
   title: string;
+  /** Agent API: the key must ALSO hold this read scope (e.g. invoices.read for finance tools). */
+  requiresScope?: string;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────
@@ -833,6 +839,9 @@ function catalogue(): WriteTool[] {
         return fromState(await sendTestAlert(), NAV.settings);
       },
     },
+
+    // ── Invoice Agent (finance) ──
+    ...invoiceWriteTools(),
   ];
 }
 

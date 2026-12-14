@@ -165,7 +165,7 @@ export const INVOICE_ACTIONS: Action[] = [
         );
         const recParams: unknown[] = [];
         const recent = await iQuery<Record<string, unknown>>(
-          `SELECT \`f\`.\`status\`, \`f\`.\`destination\`, \`f\`.\`confidence\`, \`m\`.\`subject\`, \`m\`.\`from_address\`, \`g\`.\`email\` AS account_email, \`o\`.\`name\` AS organisation FROM \`invoice_forwards\` \`f\` LEFT JOIN \`email_messages\` \`m\` ON \`m\`.\`id\` = \`f\`.\`email_message_id\` LEFT JOIN \`gmail_integrations\` \`g\` ON \`g\`.\`id\` = \`f\`.\`gmail_integration_id\` LEFT JOIN \`organizations\` \`o\` ON \`o\`.\`id\` = \`f\`.\`organization_id\` WHERE 1=1${orgClause(orgIds, recParams, "f")} ORDER BY \`f\`.\`created_at\` DESC LIMIT 10`,
+          `SELECT \`f\`.\`id\` AS forward_id, \`f\`.\`email_message_id\`, \`f\`.\`status\`, \`f\`.\`destination\`, \`f\`.\`confidence\`, \`m\`.\`subject\`, \`m\`.\`from_address\`, \`g\`.\`email\` AS account_email, \`o\`.\`name\` AS organisation FROM \`invoice_forwards\` \`f\` LEFT JOIN \`email_messages\` \`m\` ON \`m\`.\`id\` = \`f\`.\`email_message_id\` LEFT JOIN \`gmail_integrations\` \`g\` ON \`g\`.\`id\` = \`f\`.\`gmail_integration_id\` LEFT JOIN \`organizations\` \`o\` ON \`o\`.\`id\` = \`f\`.\`organization_id\` WHERE 1=1${orgClause(orgIds, recParams, "f")} ORDER BY \`f\`.\`created_at\` DESC LIMIT 10`,
           recParams,
         );
 
@@ -199,6 +199,8 @@ export const INVOICE_ACTIONS: Action[] = [
           byStatus,
           byOrganisation: [...orgMap.values()],
           recentForwards: recent.map((r) => ({
+            forwardId: r.forward_id,
+            emailMessageId: r.email_message_id,
             organisation: r.organisation,
             subject: r.subject,
             from: r.from_address,
@@ -384,7 +386,7 @@ export const INVOICE_ACTIONS: Action[] = [
       withOrgScope(user, async (orgIds) => {
         const p: unknown[] = [];
         const rows = await iQuery<Record<string, unknown>>(
-          `SELECT \`g\`.\`email\`, \`g\`.\`status\`, \`g\`.\`last_error\`, \`g\`.\`token_expires_at\`, \`g\`.\`updated_at\`, \`o\`.\`name\` AS organisation ` +
+          `SELECT \`g\`.\`id\`, \`g\`.\`auto_forward\`, \`g\`.\`organization_id\`, \`g\`.\`email\`, \`g\`.\`status\`, \`g\`.\`last_error\`, \`g\`.\`token_expires_at\`, \`g\`.\`updated_at\`, \`o\`.\`name\` AS organisation ` +
             `FROM \`gmail_integrations\` \`g\` JOIN \`organizations\` \`o\` ON \`o\`.\`id\` = \`g\`.\`organization_id\` ` +
             `WHERE 1=1${orgClause(orgIds, p, "g")} ORDER BY \`g\`.\`updated_at\` DESC`,
           p,
@@ -393,10 +395,105 @@ export const INVOICE_ACTIONS: Action[] = [
           available: true,
           total: rows.length,
           accounts: rows.map((r) => ({
-            email: r.email, organisation: r.organisation, status: r.status,
+            id: r.id, email: r.email, organisation: r.organisation, organizationId: r.organization_id, status: r.status,
+            autoForward: r.auto_forward === true || r.auto_forward === 1 || r.auto_forward === "1",
             connected: r.status === "connected", lastError: r.last_error, updatedAt: r.updated_at,
           })),
         };
+      }),
+  },
+  {
+    id: "list_invoice_forwards",
+    name: "Invoice forwards (with ids)",
+    description:
+      "Invoice emails the Invoice Agent queued for forwarding to Finance, with their ids — filter by status: pending (waiting for approval), review (low confidence, needs review), forwarded, failed, skipped. Use the forwardId / emailMessageId to approve, dismiss or forward one.",
+    method: "GET",
+    path: "/invoices/forwards",
+    risk: "read",
+    scope: "invoices.read",
+    params: [
+      { name: "status", in: "query", type: "string", enum: ["pending", "review", "approved", "forwarded", "failed", "skipped"], description: "Only this status (default: pending and review)." },
+      { name: "limit", in: "query", type: "integer", description: "Max rows (default 50, max 200)." },
+    ],
+    run: ({ query, user }) =>
+      withOrgScope(user, async (orgIds) => {
+        const status = enumParam(query.status, "status", ["pending", "review", "approved", "forwarded", "failed", "skipped"]);
+        const limit = limitParam(query.limit);
+        const p: unknown[] = [];
+        const statusSql = status ? " AND `f`.`status` = ?" : " AND `f`.`status` IN ('pending','review')";
+        const where = `WHERE 1=1${orgClause(orgIds, p, "f")}${statusSql}`;
+        if (status) p.push(status);
+        p.push(limit);
+        const rows = await iQuery<Record<string, unknown>>(
+          "SELECT `f`.`id`, `f`.`email_message_id`, `f`.`status`, `f`.`destination`, `f`.`confidence`, `f`.`attempts`, `f`.`last_error`, `f`.`created_at`, `f`.`forwarded_at`, " +
+            "`m`.`subject`, `m`.`from_address`, `g`.`email` AS account_email, `o`.`id` AS organization_id, `o`.`name` AS organisation " +
+            "FROM `invoice_forwards` `f` LEFT JOIN `email_messages` `m` ON `m`.`id` = `f`.`email_message_id` " +
+            "LEFT JOIN `gmail_integrations` `g` ON `g`.`id` = `f`.`gmail_integration_id` LEFT JOIN `organizations` `o` ON `o`.`id` = `f`.`organization_id` " +
+            `${where} ORDER BY \`f\`.\`created_at\` DESC LIMIT ?`,
+          p,
+        );
+        return {
+          available: true,
+          total: rows.length,
+          forwards: rows.map((r) => ({
+            forwardId: r.id,
+            emailMessageId: r.email_message_id,
+            status: r.status,
+            subject: r.subject,
+            from: r.from_address,
+            account: r.account_email,
+            destination: r.destination,
+            confidence: r.confidence == null ? null : Math.round(Number(r.confidence)),
+            attempts: r.attempts,
+            lastError: r.last_error,
+            organisation: r.organisation,
+            organizationId: r.organization_id,
+            createdAt: r.created_at,
+            forwardedAt: r.forwarded_at,
+          })),
+        };
+      }),
+  },
+  {
+    id: "invoice_settings",
+    name: "Invoice Agent settings",
+    description:
+      "Per organisation: the Finance destination email, CC recipients, sender allow/block filters and document types, each with its id — what to read before changing an Invoice Agent setting. No secrets.",
+    method: "GET",
+    path: "/invoices/settings",
+    risk: "read",
+    scope: "invoices.read",
+    params: [],
+    run: ({ user }) =>
+      withOrgScope(user, async (orgIds) => {
+        const op: unknown[] = [];
+        const orgs = await iQuery<{ id: string; name: string; status: string }>(
+          `SELECT \`o\`.\`id\`, \`o\`.\`name\`, \`o\`.\`status\` FROM \`organizations\` \`o\` WHERE 1=1${orgClause(orgIds, op, "o").replace("`o`.`organization_id`", "`o`.`id`")} ORDER BY \`o\`.\`name\``,
+          op,
+        );
+        const [{ getForwardingSettings, listCcRecipients, listSenderFilters }, { listCategories }] = await Promise.all([
+          import("@/lib/invoice/services/forwarding"),
+          import("@/lib/invoice/services/routing"),
+        ]);
+        const organisations = [];
+        for (const o of orgs) {
+          const [settings, cc, filters, types] = await Promise.all([
+            getForwardingSettings(o.id),
+            listCcRecipients(o.id),
+            listSenderFilters(o.id),
+            listCategories(o.id),
+          ]);
+          organisations.push({
+            organizationId: o.id,
+            organisation: o.name,
+            status: o.status,
+            financeDestination: settings.financeDestination,
+            ccRecipients: cc.map((c) => ({ id: c.id, email: c.email })),
+            senderFilters: filters,
+            documentTypes: types.map((t) => ({ id: t.id, label: t.label, key: t.categoryKey, system: t.isSystem, active: t.isActive })),
+          });
+        }
+        return { available: true, organisations };
       }),
   },
 ];

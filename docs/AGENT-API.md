@@ -80,6 +80,7 @@ in the query string.
 | Competitors | `add_competitor_research` (`/competitors`), `update_competitor_research` (`/competitors/update`), `set_research_status` (`/competitors/status`), `delete_competitor_research` (`/competitors/delete`) |
 | Backend & server | `add_server_asset` (`/operations/assets`), `update_server_asset` (`/operations/assets/update`), `delete_server_asset` (`/operations/assets/delete`), `add_monitored_domain` (`/operations/domains`), `set_domain_environment` (`/operations/domains/environment`), `check_domains_now` (`/operations/domains/check`), `add_ops_log` (`/operations/logs`), `update_ops_log` (`/operations/logs/update`), `delete_ops_log` (`/operations/logs/delete`) |
 | Reports | `create_report` (`/reports`), `update_report` (`/reports/update`), `regenerate_report` (`/reports/regenerate`), `delete_report` (`/reports/delete`) |
+| Invoice Agent (needs `invoices.read` on the key too; finance role per organisation) | `approve_invoice_forward` (`/invoices/forwards/approve`), `dismiss_invoice_forward` (`/invoices/forwards/dismiss`), `forward_invoice_email` (`/invoices/emails/forward`), `sync_invoice_inbox` (`/invoices/inboxes/sync`), `rescan_invoice_inbox` (`/invoices/inboxes/rescan`), `set_invoice_auto_forward` (`/invoices/inboxes/auto-forward`), `disconnect_invoice_inbox` (`/invoices/inboxes/disconnect`), `set_invoice_finance_destination` (`/invoices/settings/destination`), `add_invoice_cc_recipient` / `update_invoice_cc_recipient` / `remove_invoice_cc_recipient` (`/invoices/settings/cc[/update|/remove]`), `add_invoice_sender_filter` / `remove_invoice_sender_filter` (`/invoices/settings/senders[/remove]`), `add_invoice_document_type` / `remove_invoice_document_type` (`/invoices/settings/document-types[/remove]`), `update_invoice_organization` (`/invoices/organizations/update`). Each takes an optional `organization` (id or name). |
 | Admins only | `sync_google_data` (`/integrations/sync`), `send_test_report` (`/notifications/test-report`), `send_test_alert` (`/notifications/test-alert`) |
 | IRIS | `iris_act` (`/iris/act`, `instruction`*): IRIS carries out a plain-language instruction at once. A delete comes back as a proposal instead. `iris_confirm` / `iris_cancel` (`id`*) run or cancel a waiting proposal. |
 
@@ -87,10 +88,16 @@ in the query string.
   stored values.
 - **Status and delete tools take one or more ids** (comma separated). They
   report any id that wasn't found.
-- **Some changes are deliberately not offered:** user management, API keys and
-  MCP tokens, the IRIS access policy and Full-access switch, site settings,
-  Google connections, and the Invoice Agent. The agent must never widen its own
-  or anyone else's access.
+- **Invoice actions follow the person's finance role** in each organisation,
+  exactly as on the Invoice Agent pages. Inboxes, CC recipients and sender rules
+  can be named by address or pattern. Two new reads list the ids an agent needs:
+  `list_invoice_forwards` (`/invoices/forwards`) and `invoice_settings`
+  (`/invoices/settings`).
+- **Some changes are deliberately not offered:** user management, finance-team
+  membership and roles, creating or (de)activating organisations, connecting a
+  Gmail inbox, API keys and MCP tokens, the IRIS access policy and Full-access
+  switch, site settings and Google connections. The agent must never widen its
+  own or anyone else's access.
 
 The safety rules still apply:
 
@@ -219,6 +226,7 @@ alone never reveals an area's data.
 | `src/lib/agent-api/keys.ts` | Key generation, hashing, bearer/IP helpers. |
 | `src/lib/agent-api/scopes.ts` | The read-scope catalogue, presets and the opt-in `actions.write` (Full access) scope. |
 | `src/lib/web-agent/write-tools.ts` | IRIS's write-tool catalogue (app, MCP and Agent API). |
+| `src/lib/web-agent/invoice-write-tools.ts` | Invoice Agent write tools (finance-role checked per organisation). |
 | `src/lib/agent-api/write-actions.ts` | Full-access API actions built from that catalogue, run as the user through the IRIS ledger. |
 | `src/lib/agent-api/repo.ts` | `AgentApiKey` / `AgentApiLog` persistence. |
 | `src/lib/agent-api/actions.ts` | The read-only action catalogue + handlers. |

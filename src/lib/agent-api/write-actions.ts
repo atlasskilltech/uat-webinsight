@@ -150,6 +150,8 @@ function toolAction(tool: WriteTool): Action {
 
 const TOOL_ACTIONS: Action[] = allWriteTools().map(toolAction);
 const ADMIN_ONLY_IDS: ReadonlySet<string> = new Set(allWriteTools().filter((t) => t.adminOnly).map((t) => t.name));
+/** Write actions that also need a read scope on the key (finance tools need invoices.read). */
+const REQUIRED_SCOPE: ReadonlyMap<string, string> = new Map(allWriteTools().filter((t) => t.requiresScope).map((t) => [t.name, t.requiresScope!]));
 
 export const WRITE_ACTIONS: Action[] = [
   ...TOOL_ACTIONS,
@@ -279,5 +281,9 @@ export const WRITE_ACTIONS: Action[] = [
 export async function allowedWriteActions(keyScopes: string[], user: AgentUser | null): Promise<Action[]> {
   if (!hasFullAccess(keyScopes) || !user) return [];
   if (!(await mayChange(user))) return [];
-  return WRITE_ACTIONS.filter((a) => !ADMIN_ONLY_IDS.has(a.id) || user.role === "admin");
+  return WRITE_ACTIONS.filter((a) => {
+    if (ADMIN_ONLY_IDS.has(a.id) && user.role !== "admin") return false;
+    const needs = REQUIRED_SCOPE.get(a.id);
+    return !needs || keyScopes.includes(needs);
+  });
 }
