@@ -2,13 +2,13 @@
 
 import { useEffect, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Mail, RefreshCw, RotateCcw, Plug, AlertTriangle } from "lucide-react";
+import { Mail, RefreshCw, RotateCcw, Plug, AlertTriangle, CalendarClock } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/ui/toast";
 import { idleState } from "@/lib/form-state";
-import { fmtDate } from "@/lib/invoice/format";
+import { fmtDate, fmtDateTimeIST } from "@/lib/invoice/format";
 import { syncGmailAction, rescanGmailAction, disconnectGmailAction } from "./actions";
 import { setAutoForwardAction } from "../forwarding-actions";
 
@@ -23,6 +23,28 @@ export interface GmailAccountView {
   lastSyncAt: string | null;
   consecutiveFailures: number;
   autoForward: boolean;
+  /** When the account was first connected (ISO). */
+  connectedAt?: string | null;
+  /** When it was last (re)connected (ISO); may equal connectedAt. */
+  reconnectedAt?: string | null;
+}
+
+function fmtWhen(iso: string | null | undefined): string | null {
+  const v = fmtDateTimeIST(iso);
+  return v ? `${v.date}, ${v.time}` : null;
+}
+
+/** "Connected on …" plus "· reconnected on …" when the latest connect is later than the first. */
+function connectedLine(a: GmailAccountView): string | null {
+  const first = fmtWhen(a.connectedAt);
+  if (!first) return null;
+  const firstMs = a.connectedAt ? new Date(a.connectedAt).getTime() : NaN;
+  const lastMs = a.reconnectedAt ? new Date(a.reconnectedAt).getTime() : NaN;
+  // A first connect stamps both within the same moment; only a later reconnect differs.
+  if (Number.isFinite(lastMs) && Number.isFinite(firstMs) && lastMs - firstMs > 60_000) {
+    return `Connected on ${first} · reconnected on ${fmtWhen(a.reconnectedAt)}`;
+  }
+  return `Connected on ${first}`;
 }
 
 const STATUS_TONE: Record<string, "success" | "warning" | "danger" | "neutral"> = {
@@ -93,6 +115,11 @@ export function EmailAccountsClient({
                     Auto-forward {a.autoForward ? "on" : "off"}
                   </Badge>
                 </div>
+                {connectedLine(a) && (
+                  <p className="mt-1 flex items-center gap-1 text-xs text-muted">
+                    <CalendarClock className="h-3 w-3 shrink-0" /> {connectedLine(a)}
+                  </p>
+                )}
                 <p className="mt-1 text-xs text-muted">
                   {a.invoiceDetected} invoice email(s) detected · {a.forwardedCount} forwarded · {a.pendingCount} pending ·{" "}
                   {a.lastSyncAt ? `last sync ${fmtDate(a.lastSyncAt)}` : "never synced"}
