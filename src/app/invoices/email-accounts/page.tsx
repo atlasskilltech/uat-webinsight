@@ -13,6 +13,12 @@ import { AutoRefresh } from "../auto-refresh";
 export const metadata: Metadata = { title: "Email Accounts" };
 export const dynamic = "force-dynamic";
 
+function isoOrNull(v: Date | string | null | undefined): string | null {
+  if (!v) return null;
+  const d = v instanceof Date ? v : new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 export default async function EmailAccountsPage({
   searchParams,
 }: {
@@ -37,6 +43,8 @@ export default async function EmailAccountsPage({
     lastSyncAt: g.last_sync_at ? new Date(g.last_sync_at).toISOString() : null,
     consecutiveFailures: Number(g.consecutive_failures),
     autoForward: Boolean(g.auto_forward),
+    connectedAt: isoOrNull(g.created_at),
+    reconnectedAt: isoOrNull(g.forward_since),
   }));
 
   return (
