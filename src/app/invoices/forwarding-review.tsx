@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Send, Check, X, Mail } from "lucide-react";
+import { AlertTriangle, Send, Check, X, Mail, History, ArrowRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +19,20 @@ export interface ForwardView {
   confidence: number | null;
   status: string;
   error: string | null;
+  /** Connected mailbox display name (optional; falls back to `account`). */
+  accountName?: string;
+  /** ISO time it was forwarded (or queued, if not sent yet). */
+  at?: string | null;
+}
+
+/** "16 Dec 2026, 3:45 pm IST" in India time. */
+function fmtWhen(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const date = d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+  const time = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
+  return `${date}, ${time} IST`;
 }
 
 const TONE: Record<string, "neutral" | "warning" | "success" | "danger" | "info"> = {
@@ -106,8 +121,13 @@ export function ForwardingReview({
       </Card>
 
       <Card>
-        <CardHeader>
-          <CardTitle>Recent forwards</CardTitle>
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2">
+            <History className="h-4 w-4 text-muted" /> Recent forwards
+          </CardTitle>
+          <Link href="/invoices/forwards" className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
+            View all &amp; filter <ArrowRight className="h-3 w-3" />
+          </Link>
         </CardHeader>
         <CardContent className="space-y-2">
           {recent.length === 0 ? (
@@ -117,7 +137,11 @@ export function ForwardingReview({
               <div key={f.id} className="flex items-start justify-between gap-2 border-b border-border pb-2 last:border-0 last:pb-0">
                 <div className="min-w-0">
                   <p className="truncate text-sm">{f.subject || "(no subject)"}</p>
+                  <p className="truncate text-xs text-muted" title={f.account}>
+                    Forwarded from {f.accountName ? `${f.accountName} <${f.account}>` : f.account || "—"}
+                  </p>
                   <p className="truncate text-xs text-muted">→ {f.destination}{f.error ? ` · ${f.error}` : ""}</p>
+                  {f.at && <p className="text-xs text-muted-2">{fmtWhen(f.at)}</p>}
                 </div>
                 <Badge tone={TONE[f.status] ?? "neutral"}>
                   {f.status === "forwarded" ? <Check className="mr-1 h-3 w-3" /> : null}
@@ -125,6 +149,11 @@ export function ForwardingReview({
                 </Badge>
               </div>
             ))
+          )}
+          {recent.length > 0 && (
+            <Link href="/invoices/forwards" className="block pt-1 text-center text-xs font-medium text-accent hover:underline">
+              See full forward history →
+            </Link>
           )}
         </CardContent>
       </Card>

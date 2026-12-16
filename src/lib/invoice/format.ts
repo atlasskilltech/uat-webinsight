@@ -47,3 +47,28 @@ export function currentFinancialYear(now = new Date()): string {
   const start = m >= 3 ? y : y - 1; // FY starts in April
   return `${start}-${start + 1}`;
 }
+
+const IST = "Asia/Kolkata";
+
+/** Format an instant as an India-time date + time, e.g. { date: "16 Dec 2026", time: "3:45 pm IST" }. */
+export function fmtDateTimeIST(value: string | Date | null | undefined): { date: string; time: string } | null {
+  if (!value) return null;
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  const date = d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: IST });
+  const time = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: IST });
+  return { date, time: `${time} IST` };
+}
+
+/**
+ * Convert a "YYYY-MM-DD" calendar day in India time to the UTC instant at its
+ * start (00:00 IST). `endOfDay` returns the start of the NEXT day instead, for
+ * an exclusive upper bound. Returns undefined for invalid input.
+ */
+export function istDayToUtc(day: string | null | undefined, endOfDay = false): Date | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day ?? "");
+  if (!m) return undefined;
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + (endOfDay ? 1 : 0)) - 330 * 60 * 1000;
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? undefined : d;
+}

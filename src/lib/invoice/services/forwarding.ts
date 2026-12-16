@@ -527,6 +527,114 @@ export async function forwardCounts(organizationId: string): Promise<Record<stri
   return out;
 }
 
+// --- Forward history (read-only, for the "Recent forwards" history page) ---
+
+/** Statuses shown in the forward history: everything past the approval queue. */
+export const FORWARD_HISTORY_STATUSES = ["approved", "sending", "forwarded", "failed", "skipped"] as const;
+
+/** Status filter groups for the history page ("in_progress" = approved + sending). */
+const HISTORY_STATUS_GROUPS: Record<string, readonly string[]> = {
+  all: FORWARD_HISTORY_STATUSES,
+  forwarded: ["forwarded"],
+  failed: ["failed"],
+  in_progress: ["approved", "sending"],
+  skipped: ["skipped"],
+};
+
+export interface ForwardHistoryFilters {
+  /** Free text matched against subject, original sender and destination. */
+  q?: string;
+  /** all | forwarded | failed | in_progress | skipped (default all). */
+  status?: string;
+  /** Connected mailbox (gmail_integration_id) the forward was sent from. */
+  accountId?: string;
+  /** Exact destination email. */
+  destination?: string;
+  /** Inclusive lower bound on the forward time (UTC instant). */
+  from?: Date;
+  /** Exclusive upper bound on the forward time (UTC instant). */
+  to?: Date;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface ForwardHistoryResult {
+  rows: ForwardRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+function escapeLike(v: string): string {
+  return v.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+/**
+ * Paged, filtered forward history for one organization (read-only). The time
+ * used for sorting and date filtering is when the email was actually forwarded,
+ * falling back to when the forward was queued for rows not yet sent.
+ */
+export async function searchForwardHistory(
+  organizationId: string,
+  filters: ForwardHistoryFilters = {},
+): Promise<ForwardHistoryResult> {
+  const pageSize = Math.min(Math.max(Math.floor(filters.pageSize ?? 50), 1), 200);
+  const page = Math.max(Math.floor(filters.page ?? 1), 1);
+  const statuses = HISTORY_STATUS_GROUPS[filters.status ?? "all"] ?? HISTORY_STATUS_GROUPS.all;
+
+  const where: string[] = ["f.organization_id = ?", `f.status IN (${statuses.map(() => "?").join(",")})`];
+  const params: unknown[] = [organizationId, ...statuses];
+  if (filters.accountId) {
+    where.push("f.gmail_integration_id = ?");
+    params.push(filters.accountId);
+  }
+  if (filters.destination) {
+    where.push("f.destination = ?");
+    params.push(filters.destination);
+  }
+  if (filters.from) {
+    where.push("COALESCE(f.forwarded_at, f.created_at) >= ?");
+    params.push(filters.from);
+  }
+  if (filters.to) {
+    where.push("COALESCE(f.forwarded_at, f.created_at) < ?");
+    params.push(filters.to);
+  }
+  const q = filters.q?.trim();
+  if (q) {
+    const like = `%${escapeLike(q.slice(0, 200))}%`;
+    where.push("(m.subject LIKE ? OR m.from_address LIKE ? OR f.destination LIKE ?)");
+    params.push(like, like, like);
+  }
+
+  const fromSql =
+    "FROM `invoice_forwards` f " +
+    "LEFT JOIN `email_messages` m ON m.id = f.email_message_id " +
+    "LEFT JOIN `gmail_integrations` g ON g.id = f.gmail_integration_id " +
+    "LEFT JOIN `organizations` o ON o.id = f.organization_id " +
+    `WHERE ${where.join(" AND ")}`;
+
+  const [countRow, rows] = await Promise.all([
+    iQueryOne<{ c: number }>(`SELECT COUNT(*) c ${fromSql}`, params),
+    iQuery<ForwardRow>(
+      "SELECT f.*, m.subject, m.from_address, m.to_address, m.received_at, m.classification, m.is_invoice_candidate, " +
+        "g.email AS account_email, g.display_name AS account_display_name, g.status AS account_status, o.name AS organisation_name " +
+        `${fromSql} ORDER BY COALESCE(f.forwarded_at, f.created_at) DESC, f.id DESC LIMIT ? OFFSET ?`,
+      [...params, pageSize, (page - 1) * pageSize],
+    ),
+  ]);
+  return { rows, total: Number(countRow?.c ?? 0), page, pageSize };
+}
+
+/** Distinct destinations this organization has forwarded to (for the filter). */
+export async function listForwardDestinations(organizationId: string): Promise<string[]> {
+  const rows = await iQuery<{ destination: string }>(
+    "SELECT DISTINCT destination FROM `invoice_forwards` WHERE organization_id=? ORDER BY destination",
+    [organizationId],
+  );
+  return rows.map((r) => r.destination);
+}
+
 // --- Sending ---------------------------------------------------------------
 
 function cleanHeader(v: string): string {
