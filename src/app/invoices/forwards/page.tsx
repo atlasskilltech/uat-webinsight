@@ -13,6 +13,7 @@ import { getInvoiceDbStatus } from "@/lib/invoice/status";
 import { listGmailAccounts } from "@/lib/invoice/services/gmail";
 import { searchForwardHistory, listForwardDestinations } from "@/lib/invoice/services/forwarding";
 import { fmtDateTimeIST, istDayToUtc } from "@/lib/invoice/format";
+import { getDbClockOffsetMs, dbClockToIso } from "@/lib/invoice/db";
 import { NotReady } from "../not-ready";
 
 export const metadata: Metadata = { title: "Forward History" };
@@ -89,7 +90,7 @@ export default async function ForwardHistoryPage({ searchParams }: { searchParam
   };
   const requestedPage = Math.max(parseInt(str(sp.page) || "1", 10) || 1, 1);
 
-  const [accounts, destinations, result] = await Promise.all([
+  const [accounts, destinations, result, clockOffset] = await Promise.all([
     listGmailAccounts(org),
     listForwardDestinations(org),
     searchForwardHistory(org, {
@@ -102,6 +103,7 @@ export default async function ForwardHistoryPage({ searchParams }: { searchParam
       page: requestedPage,
       pageSize: PAGE_SIZE,
     }),
+    getDbClockOffsetMs(),
   ]);
 
   const { rows, total, page } = result;
@@ -134,7 +136,7 @@ export default async function ForwardHistoryPage({ searchParams }: { searchParam
     <div>
       <PageHeader
         title="Forward History"
-        description={`Every email the Invoice Agent has forwarded for ${ctx.organization?.name ?? "your organization"}: which mailbox it was forwarded from, who originally sent it, where it went, and exactly when. Times are shown in India Standard Time (IST).`}
+        description={`Every email the Invoice Agent has forwarded for ${ctx.organization?.name ?? "your organization"}: which mailbox it was forwarded from, who originally sent it, where it went, and exactly when. Times are shown in India Standard Time (IST, Asia/Kolkata, UTC+05:30).`}
         icon={<History className="mt-1 h-5 w-5 text-muted" />}
         actions={
           <Link href="/invoices">
@@ -241,7 +243,7 @@ export default async function ForwardHistoryPage({ searchParams }: { searchParam
             <TBody>
               {rows.map((f) => {
                 const sent = f.status === "forwarded" && f.forwarded_at;
-                const when = fmtDateTimeIST(sent ? f.forwarded_at : f.created_at);
+                const when = fmtDateTimeIST(dbClockToIso(sent ? f.forwarded_at : f.created_at, clockOffset));
                 return (
                   <TR key={f.id}>
                     <TD className="whitespace-nowrap align-top">
