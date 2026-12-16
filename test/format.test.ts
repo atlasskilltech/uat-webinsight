@@ -23,3 +23,31 @@ describe("format: date input", () => {
     expect(toDateInput(null)).toBe("");
   });
 });
+
+import { fmtDateTimeIST, istDayToUtc } from "@/lib/invoice/format";
+
+describe("forward history: IST date helpers", () => {
+  it("formats an instant in India time", () => {
+    // 2026-12-16T10:15:00Z = 3:45 pm IST
+    const out = fmtDateTimeIST("2026-12-16T10:15:00.000Z");
+    expect(out?.date).toBe("16 Dec 2026");
+    expect(out?.time.toLowerCase()).toMatch(/^3:45\s?pm ist$/);
+  });
+
+  it("rolls to the next IST day after 18:30 UTC", () => {
+    expect(fmtDateTimeIST("2026-12-16T19:00:00.000Z")?.date).toBe("17 Dec 2026");
+  });
+
+  it("returns null for empty/invalid input", () => {
+    expect(fmtDateTimeIST(null)).toBeNull();
+    expect(fmtDateTimeIST("nope")).toBeNull();
+  });
+
+  it("converts an IST calendar day to UTC bounds", () => {
+    expect(istDayToUtc("2026-12-16")?.toISOString()).toBe("2026-12-15T18:30:00.000Z");
+    expect(istDayToUtc("2026-12-16", true)?.toISOString()).toBe("2026-12-16T18:30:00.000Z");
+    expect(istDayToUtc("2026-12-31", true)?.toISOString()).toBe("2026-12-31T18:30:00.000Z");
+    expect(istDayToUtc("bad")).toBeUndefined();
+    expect(istDayToUtc("")).toBeUndefined();
+  });
+});

@@ -45,3 +45,9 @@ describe("nav: active item (sidebar highlight)", () => {
     expect(activeNavItem(path)?.href).toBe("/invoices/settings");
   });
 });
+
+describe("nav: forward history", () => {
+  it("highlights only Forward History on /invoices/forwards (NOT the parent)", () => {
+    expect(activeNavItem("/invoices/forwards")?.href).toBe("/invoices/forwards");
+  });
+});

@@ -24,6 +24,12 @@ async function count(sql: string, params: unknown[]): Promise<number> {
   return Number(row?.c ?? 0);
 }
 
+function isoOrNull(v: Date | string | null | undefined): string | null {
+  if (!v) return null;
+  const d = v instanceof Date ? v : new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 export default async function InvoiceAgentHome() {
   const ctx = await getInvoiceContext();
   const dbStatus = await getInvoiceDbStatus();
@@ -91,6 +97,8 @@ export default async function InvoiceAgentHome() {
     confidence: f.confidence != null ? Math.round(Number(f.confidence)) : null,
     status: f.status,
     error: f.last_error,
+    accountName: f.account_display_name ?? "",
+    at: isoOrNull(f.status === "forwarded" && f.forwarded_at ? f.forwarded_at : f.created_at),
   });
   const needsAttention = allForwards.filter((f) => f.status === "pending" || f.status === "review").map(toView);
   // Include 'approved' and 'sending' (auto-forwards in flight) so a detected

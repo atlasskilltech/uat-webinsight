@@ -16,6 +16,7 @@ import {
   KeyRound,
   Plug,
   Bot,
+  History,
 } from "lucide-react";
 
 export interface NavItem {
@@ -90,6 +91,13 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Invoice Agent",
     icon: Receipt,
     description: "Monitoring status and what the agent has done.",
+    group: "finance",
+  },
+  {
+    href: "/invoices/forwards",
+    label: "Forward History",
+    icon: History,
+    description: "Every forwarded email: mailbox, sender, destination and time, with filters.",
     group: "finance",
   },
   {
