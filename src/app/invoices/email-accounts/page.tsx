@@ -4,6 +4,7 @@ import { getInvoiceContext } from "@/lib/invoice/org";
 import { gmailConfigured } from "@/lib/invoice/gmail/oauth";
 import { isEncryptionConfigured } from "@/lib/invoice/crypto";
 import { listGmailAccounts } from "@/lib/invoice/services/gmail";
+import { getDbClockOffsetMs, dbClockToIso } from "@/lib/invoice/db";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { NotReady } from "../not-ready";
@@ -31,7 +32,10 @@ export default async function EmailAccountsPage({
   const configured = gmailConfigured();
   const encryptionOk = isEncryptionConfigured();
 
-  const rows = configured ? await listGmailAccounts(ctx.organizationId) : [];
+  const [rows, clockOffset] = await Promise.all([
+    configured ? listGmailAccounts(ctx.organizationId) : Promise.resolve([]),
+    getDbClockOffsetMs(),
+  ]);
   const accounts: GmailAccountView[] = rows.map((g) => ({
     id: g.id,
     email: g.email,
@@ -40,10 +44,11 @@ export default async function EmailAccountsPage({
     invoiceDetected: Number(g.invoice_detected),
     forwardedCount: Number(g.forwarded_count),
     pendingCount: Number(g.pending_count),
-    lastSyncAt: g.last_sync_at ? new Date(g.last_sync_at).toISOString() : null,
+    // last sync and created_at are stamped by the DB clock; forward_since by the app (true UTC).
+    lastSyncAt: dbClockToIso(g.last_sync_at, clockOffset),
     consecutiveFailures: Number(g.consecutive_failures),
     autoForward: Boolean(g.auto_forward),
-    connectedAt: isoOrNull(g.created_at),
+    connectedAt: dbClockToIso(g.created_at, clockOffset),
     reconnectedAt: isoOrNull(g.forward_since),
   }));
 

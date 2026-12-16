@@ -11,7 +11,7 @@ import { getInvoiceDbStatus } from "@/lib/invoice/status";
 import { listGmailAccounts } from "@/lib/invoice/services/gmail";
 import { listForwards, forwardCounts } from "@/lib/invoice/services/forwarding";
 import { hasCapability } from "@/lib/invoice/permissions";
-import { iQueryOne } from "@/lib/invoice/db";
+import { iQueryOne, getDbClockOffsetMs, dbClockToIso } from "@/lib/invoice/db";
 import { ForwardingReview, type ForwardView } from "./forwarding-review";
 import { AutoRefresh } from "./auto-refresh";
 import { OrgSwitcher } from "./org-switcher";
@@ -22,12 +22,6 @@ export const dynamic = "force-dynamic";
 async function count(sql: string, params: unknown[]): Promise<number> {
   const row = await iQueryOne<{ c: number }>(sql, params);
   return Number(row?.c ?? 0);
-}
-
-function isoOrNull(v: Date | string | null | undefined): string | null {
-  if (!v) return null;
-  const d = v instanceof Date ? v : new Date(v);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 export default async function InvoiceAgentHome() {
@@ -73,13 +67,14 @@ export default async function InvoiceAgentHome() {
 
   const org = ctx.organizationId;
   // All counts are INVOICE-only — ordinary emails never increase them.
-  const [accounts, candidates, counts, allForwards, canApprove, userOrgs] = await Promise.all([
+  const [accounts, candidates, counts, allForwards, canApprove, userOrgs, clockOffset] = await Promise.all([
     listGmailAccounts(org),
     count("SELECT COUNT(*) c FROM `email_messages` WHERE organization_id=? AND is_invoice_candidate=1", [org]),
     forwardCounts(org),
     listForwards(org, { limit: 100 }),
     hasCapability("email.send"),
     ctx.user ? listUserOrganizations(ctx.user) : Promise.resolve([]),
+    getDbClockOffsetMs(),
   ]);
   // Only ACTIVE orgs are switch targets; the current one is always included.
   const switcherOrgs = userOrgs.filter((o) => o.status === "active").map((o) => ({ id: o.id, name: o.name }));
@@ -98,7 +93,7 @@ export default async function InvoiceAgentHome() {
     status: f.status,
     error: f.last_error,
     accountName: f.account_display_name ?? "",
-    at: isoOrNull(f.status === "forwarded" && f.forwarded_at ? f.forwarded_at : f.created_at),
+    at: dbClockToIso(f.status === "forwarded" && f.forwarded_at ? f.forwarded_at : f.created_at, clockOffset),
   });
   const needsAttention = allForwards.filter((f) => f.status === "pending" || f.status === "review").map(toView);
   // Include 'approved' and 'sending' (auto-forwards in flight) so a detected

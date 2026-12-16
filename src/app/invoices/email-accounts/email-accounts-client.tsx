@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/ui/toast";
 import { idleState } from "@/lib/form-state";
-import { fmtDate, fmtDateTimeIST } from "@/lib/invoice/format";
+import { fmtDateTimeIST } from "@/lib/invoice/format";
 import { syncGmailAction, rescanGmailAction, disconnectGmailAction } from "./actions";
 import { setAutoForwardAction } from "../forwarding-actions";
 
@@ -122,7 +122,7 @@ export function EmailAccountsClient({
                 )}
                 <p className="mt-1 text-xs text-muted">
                   {a.invoiceDetected} invoice email(s) detected · {a.forwardedCount} forwarded · {a.pendingCount} pending ·{" "}
-                  {a.lastSyncAt ? `last sync ${fmtDate(a.lastSyncAt)}` : "never synced"}
+                  {a.lastSyncAt ? `last sync ${fmtWhen(a.lastSyncAt)}` : "never synced"}
                 </p>
                 {a.lastError && (
                   <p className="mt-1 flex items-center gap-1 text-xs text-danger">

@@ -1,5 +1,5 @@
 import "server-only";
-import { iQuery, iQueryOne, iExecute, isMissingTableError } from "../db";
+import { iQuery, iQueryOne, iExecute, isMissingTableError, getDbClockOffsetMs } from "../db";
 import { createId } from "@/lib/id";
 import { logInvoiceAudit } from "../audit";
 import { getAccountAccessToken } from "./gmail";
@@ -592,13 +592,16 @@ export async function searchForwardHistory(
     where.push("f.destination = ?");
     params.push(filters.destination);
   }
+  // forwarded_at / created_at are written by the DB clock (NOW()/CURRENT_TIMESTAMP),
+  // so shift the true-UTC bounds onto that clock before comparing.
+  const clockOffset = filters.from || filters.to ? await getDbClockOffsetMs() : 0;
   if (filters.from) {
     where.push("COALESCE(f.forwarded_at, f.created_at) >= ?");
-    params.push(filters.from);
+    params.push(new Date(filters.from.getTime() + clockOffset));
   }
   if (filters.to) {
     where.push("COALESCE(f.forwarded_at, f.created_at) < ?");
-    params.push(filters.to);
+    params.push(new Date(filters.to.getTime() + clockOffset));
   }
   const q = filters.q?.trim();
   if (q) {

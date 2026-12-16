@@ -71,6 +71,43 @@ export function getInvoicePool(): mysql.Pool {
   return pool;
 }
 
+/**
+ * Offset (ms) of the database server's clock from UTC, as seen by this pool.
+ *
+ * Columns filled by SQL `NOW()` / `CURRENT_TIMESTAMP` (e.g. forwarded_at,
+ * created_at, last sync) hold the MySQL server's LOCAL time, while the pool
+ * reads every DATETIME as UTC (timezone "Z"). On a UTC server the offset is 0
+ * and nothing changes; on a server set to IST it is +5:30, and without this
+ * correction those times would display 5.5 hours ahead. Display-only: cached
+ * per process, falls back to 0 if it cannot be read.
+ */
+let dbClockOffsetPromise: Promise<number> | null = null;
+export function getDbClockOffsetMs(): Promise<number> {
+  if (!dbClockOffsetPromise) {
+    dbClockOffsetPromise = iQueryOne<{ s: number | string }>(
+      "SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW()) AS s",
+    )
+      .then((r) => {
+        // Round to the minute so a query that straddles a second boundary can't skew it.
+        const sec = Number(r?.s ?? 0);
+        return Number.isFinite(sec) ? Math.round(sec / 60) * 60_000 : 0;
+      })
+      .catch(() => {
+        dbClockOffsetPromise = null; // retry next time
+        return 0;
+      });
+  }
+  return dbClockOffsetPromise;
+}
+
+/** Convert a DB-clock DATETIME (written by NOW()/CURRENT_TIMESTAMP) to a true UTC ISO string. */
+export function dbClockToIso(value: Date | string | null | undefined, offsetMs: number): string | null {
+  if (!value) return null;
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Date(d.getTime() - offsetMs).toISOString();
+}
+
 export async function iQuery<T = Record<string, unknown>>(
   sql: string,
   params: unknown[] = [],
