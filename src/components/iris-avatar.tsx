@@ -15,6 +15,7 @@ export function IrisAvatar({ size = 32, className }: { size?: number; className?
       width={size}
       height={size}
       unoptimized
+      draggable={false}
       className={cn("shrink-0 rounded-full", className)}
       style={{ width: size, height: size }}
     />
