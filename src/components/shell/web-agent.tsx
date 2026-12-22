@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { X, Send, Mic, MicOff, Volume2, Keyboard, GripVertical, Check, Download, MessageSquare, Bot, Paperclip, CalendarClock, Brain, ArrowLeft, FileText, Globe, Image as ImageIcon } from "lucide-react";
 import { IrisAvatar } from "@/components/iris-avatar";
@@ -149,6 +149,8 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
   const endRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ dx: number; dy: number } | null>(null);
   const ldrag = useRef<{ sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
+  const suppressClick = useRef(false);
+  const [launcherDragging, setLauncherDragging] = useState(false);
 
   const tts = useSpeech({ locale, rate: 1, transform: applyTtsLexicon, onEnd: () => afterSpeakingRef.current() });
   // Talk mode: when IRIS finishes speaking, listen again (and end the voice
@@ -297,6 +299,7 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
   // When the panel opens, make sure a position saved on a larger screen still fits.
   useEffect(() => {
     if (open) setPos((p) => clampToView(p, panelRef.current));
+    else setLauncherPos((p) => clampToView(p, launcherRef.current));
   }, [open]);
   useEffect(() => {
     if (open) endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -336,49 +339,79 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
   }, [open]);
 
   // ── Dragging (by the header) ──
-  const onDragMove = useCallback((e: PointerEvent) => {
-    if (!drag.current || !panelRef.current) return;
-    setPos(toAnchored(e.clientX - drag.current.dx, e.clientY - drag.current.dy, panelRef.current.offsetWidth, panelRef.current.offsetHeight, window.innerWidth, window.innerHeight));
-  }, []);
-  const onDragEnd = useCallback(() => {
-    drag.current = null;
-    window.removeEventListener("pointermove", onDragMove);
-    window.removeEventListener("pointerup", onDragEnd);
-    setPos((p) => { try { localStorage.setItem(POS_KEY, JSON.stringify(p)); } catch { /* ignore */ } return p; });
-  }, [onDragMove]);
-  const onDragStart = (e: React.PointerEvent) => {
-    if (!panelRef.current) return;
+  // Pointer capture keeps every move/up on the handle even when the pointer
+  // races ahead of it, and pointercancel (browser took over the gesture)
+  // ends the drag cleanly instead of leaving it stuck.
+  const onDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!panelRef.current || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if ((e.target as HTMLElement).closest("button, a, input, select, textarea")) return;
+    e.preventDefault(); // no text selection / native image drag
     const r = panelRef.current.getBoundingClientRect();
     drag.current = { dx: e.clientX - r.left, dy: e.clientY - r.top };
-    window.addEventListener("pointermove", onDragMove);
-    window.addEventListener("pointerup", onDragEnd);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag.current || !panelRef.current) return;
+    setPos(toAnchored(e.clientX - drag.current.dx, e.clientY - drag.current.dy, panelRef.current.offsetWidth, panelRef.current.offsetHeight, window.innerWidth, window.innerHeight));
+  };
+  const onDragEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    drag.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    setPos((p) => { try { localStorage.setItem(POS_KEY, JSON.stringify(p)); } catch { /* ignore */ } return p; });
   };
 
-  // ── Dragging the floating launcher (press to move; tap to open) ──
-  const onLauncherMove = useCallback((e: PointerEvent) => {
-    if (!ldrag.current || !launcherRef.current) return;
-    const dx = e.clientX - ldrag.current.sx;
-    const dy = e.clientY - ldrag.current.sy;
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) ldrag.current.moved = true;
-    setLauncherPos(toAnchored(ldrag.current.ox + dx, ldrag.current.oy + dy, launcherRef.current.offsetWidth, launcherRef.current.offsetHeight, window.innerWidth, window.innerHeight));
-  }, []);
-  const onLauncherUp = useCallback(() => {
-    window.removeEventListener("pointermove", onLauncherMove);
-    window.removeEventListener("pointerup", onLauncherUp);
-    const moved = ldrag.current?.moved;
+  // ── Dragging the floating launcher (press + move to drag; tap/click to open) ──
+  const DRAG_THRESHOLD = 5; // px of travel before a press counts as a drag
+  const saveLauncher = (p: Anchored) => { try { localStorage.setItem(LAUNCHER_KEY, JSON.stringify(p)); } catch { /* ignore */ } };
+  const onLauncherDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!launcherRef.current || (e.pointerType === "mouse" && e.button !== 0)) return;
+    e.preventDefault(); // stop native image drag + text selection (focus kept below)
+    launcherRef.current.focus({ preventScroll: true });
+    const el = launcherRef.current;
+    // offsetLeft/Top ignore the hover scale transform, so the grab point never jumps.
+    ldrag.current = { sx: e.clientX, sy: e.clientY, ox: el.offsetLeft, oy: el.offsetTop, moved: false };
+    el.setPointerCapture(e.pointerId);
+  };
+  const onLauncherMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = ldrag.current;
+    if (!d || !launcherRef.current) return;
+    const dx = e.clientX - d.sx;
+    const dy = e.clientY - d.sy;
+    if (!d.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return; // still a tap
+    if (!d.moved) { d.moved = true; setLauncherDragging(true); }
+    setLauncherPos(toAnchored(d.ox + dx, d.oy + dy, launcherRef.current.offsetWidth, launcherRef.current.offsetHeight, window.innerWidth, window.innerHeight));
+  };
+  const onLauncherUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = ldrag.current;
+    if (!d) return;
     ldrag.current = null;
-    if (!moved) {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    if (d.moved) {
+      setLauncherDragging(false);
+      suppressClick.current = true; // the click that follows a drag must not open the panel
+      setLauncherPos((p) => { saveLauncher(p); return p; });
+    } else if (e.type === "pointerup") {
       setOpen(true); // it was a tap, not a drag
-    } else {
-      setLauncherPos((p) => { try { localStorage.setItem(LAUNCHER_KEY, JSON.stringify(p)); } catch { /* ignore */ } return p; });
+      suppressClick.current = true; // ...and don't let the trailing click toggle it again
     }
-  }, [onLauncherMove]);
-  const onLauncherDown = (e: React.PointerEvent) => {
-    if (!launcherRef.current) return;
-    const r = launcherRef.current.getBoundingClientRect();
-    ldrag.current = { sx: e.clientX, sy: e.clientY, ox: r.left, oy: r.top, moved: false };
-    window.addEventListener("pointermove", onLauncherMove);
-    window.addEventListener("pointerup", onLauncherUp);
+  };
+  const onLauncherClick = () => {
+    // Pointer taps are handled in onLauncherUp; this path is the keyboard (Enter/Space).
+    if (suppressClick.current) { suppressClick.current = false; return; }
+    setOpen(true);
+  };
+  // Arrow keys nudge the launcher (Shift = bigger steps) so moving it is keyboard-accessible too.
+  const onLauncherKey = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    const step = e.shiftKey ? 40 : 10;
+    const mv: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    const m = mv[e.key];
+    const el = launcherRef.current;
+    if (!m || !el) return;
+    e.preventDefault();
+    const next = toAnchored(el.offsetLeft + m[0], el.offsetTop + m[1], el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight);
+    setLauncherPos(next);
+    saveLauncher(next);
   };
 
   function toggleVoice() {
@@ -479,13 +512,23 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
       {!open && (
         <button
           ref={launcherRef}
+          type="button"
           onPointerDown={onLauncherDown}
+          onPointerMove={onLauncherMove}
+          onPointerUp={onLauncherUp}
+          onPointerCancel={onLauncherUp}
+          onClick={onLauncherClick}
+          onKeyDown={onLauncherKey}
+          onDragStart={(e) => e.preventDefault()}
           style={anchoredStyle(launcherPos)}
-          className="fixed z-[95] flex h-14 w-14 touch-none items-center justify-center rounded-full bg-gradient-to-br from-accent to-accent-hover text-accent-foreground shadow-xl transition-transform hover:scale-105 focus-ring"
-          aria-label={`${IRIS.name}, Web Insight's agent — tap to open, drag to move`}
+          className={cn(
+            "fixed z-[95] flex h-14 w-14 touch-none select-none items-center justify-center rounded-full bg-gradient-to-br from-accent to-accent-hover text-accent-foreground shadow-xl focus-ring [-webkit-touch-callout:none] [-webkit-user-select:none]",
+            launcherDragging ? "cursor-grabbing scale-110 shadow-2xl" : "cursor-grab transition-transform hover:scale-105",
+          )}
+          aria-label={`${IRIS.name}, Web Insight's agent — tap to open, drag or use arrow keys to move`}
           title={`Ask ${IRIS.name} · drag to move`}
         >
-          <IrisAvatar size={48} />
+          <IrisAvatar size={48} className="pointer-events-none" />
           {unread > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-[18px] rounded-full bg-red-500 px-1 text-[10px] leading-[18px] text-white" aria-label={`${unread} new mission result${unread === 1 ? "" : "s"}`}>{unread > 9 ? "9+" : unread}</span>}
         </button>
       )}
@@ -507,6 +550,9 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
           <div className="shrink-0 bg-gradient-to-r from-accent to-accent-hover text-accent-foreground">
             <div
               onPointerDown={phone ? undefined : onDragStart}
+              onPointerMove={phone ? undefined : onDragMove}
+              onPointerUp={phone ? undefined : onDragEnd}
+              onPointerCancel={phone ? undefined : onDragEnd}
               className={cn(
                 "flex select-none items-center gap-3 px-4 pb-2 pt-3",
                 !phone && "cursor-grab touch-none active:cursor-grabbing",
