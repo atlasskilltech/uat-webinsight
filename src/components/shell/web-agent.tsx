@@ -26,7 +26,7 @@ import {
   type PendingConfirm,
 } from "@/lib/web-agent/svap-config";
 import { applyTtsLexicon } from "@/lib/web-agent/vocabulary";
-import { type Anchored, DEFAULT_POS, anchoredStyle, toAnchored, clampAnchored, isAnchored } from "@/lib/web-agent/anchor";
+import { type Anchored, DEFAULT_POS, anchoredStyle, toAnchored, clampAnchored, isAnchored, snapToSide } from "@/lib/web-agent/anchor";
 
 interface Msg { id: string; role: "user" | "assistant"; content: string; tables?: AgentTable[]; charts?: AgentChart[]; needsAgent?: string; askedAgain?: string; attached?: string[] }
 
@@ -151,6 +151,7 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
   const ldrag = useRef<{ sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
   const [launcherDragging, setLauncherDragging] = useState(false);
+  const [launcherSnapping, setLauncherSnapping] = useState(false); // slide animation to the side
 
   const tts = useSpeech({ locale, rate: 1, transform: applyTtsLexicon, onEnd: () => afterSpeakingRef.current() });
   // Talk mode: when IRIS finishes speaking, listen again (and end the voice
@@ -258,7 +259,7 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
       const p = localStorage.getItem(POS_KEY);
       if (p) { const v = JSON.parse(p); if (isAnchored(v)) setPos(v); } // ignore old {x,y} format
       const lp = localStorage.getItem(LAUNCHER_KEY);
-      if (lp) { const v = JSON.parse(lp); if (isAnchored(v)) setLauncherPos(v); }
+      if (lp) { const v = JSON.parse(lp); if (isAnchored(v)) setLauncherPos(snapToSide(v)); } // older saves could be mid-screen
       const loc = localStorage.getItem(LOCALE_KEY);
       if (isSupportedLocale(loc)) setLocale(loc);
       const m = localStorage.getItem(`${MODE_KEY}:${userKey}`);
@@ -364,6 +365,14 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
   // ── Dragging the floating launcher (press + move to drag; tap/click to open) ──
   const DRAG_THRESHOLD = 5; // px of travel before a press counts as a drag
   const saveLauncher = (p: Anchored) => { try { localStorage.setItem(LAUNCHER_KEY, JSON.stringify(p)); } catch { /* ignore */ } };
+  /** Dock the launcher to its nearest side with a short slide, then save it. */
+  const dockLauncher = (p: Anchored) => {
+    const next = snapToSide(p);
+    setLauncherSnapping(true);
+    window.setTimeout(() => setLauncherSnapping(false), 320);
+    saveLauncher(next);
+    return next;
+  };
   const onLauncherDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!launcherRef.current || (e.pointerType === "mouse" && e.button !== 0)) return;
     e.preventDefault(); // stop native image drag + text selection (focus kept below)
@@ -390,7 +399,9 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
     if (d.moved) {
       setLauncherDragging(false);
       suppressClick.current = true; // the click that follows a drag must not open the panel
-      setLauncherPos((p) => { saveLauncher(p); return p; });
+      // Never rest mid-screen: slide to the nearest side from where it was released.
+      const el = launcherRef.current;
+      if (el) setLauncherPos(dockLauncher(toAnchored(d.ox + e.clientX - d.sx, d.oy + e.clientY - d.sy, el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight)));
     } else if (e.type === "pointerup") {
       setOpen(true); // it was a tap, not a drag
       suppressClick.current = true; // ...and don't let the trailing click toggle it again
@@ -401,15 +412,18 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
     if (suppressClick.current) { suppressClick.current = false; return; }
     setOpen(true);
   };
-  // Arrow keys nudge the launcher (Shift = bigger steps) so moving it is keyboard-accessible too.
+  // Keyboard: ←/→ dock the launcher to that side; ↑/↓ move it up/down (Shift = bigger steps).
   const onLauncherKey = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-    const step = e.shiftKey ? 40 : 10;
-    const mv: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
-    const m = mv[e.key];
     const el = launcherRef.current;
-    if (!m || !el) return;
+    if (!el || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
     e.preventDefault();
-    const next = toAnchored(el.offsetLeft + m[0], el.offsetTop + m[1], el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight);
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      setLauncherPos(dockLauncher({ ...launcherPos, hx: e.key === "ArrowLeft" ? "left" : "right" }));
+      return;
+    }
+    const step = (e.shiftKey ? 40 : 10) * (e.key === "ArrowUp" ? -1 : 1);
+    const v = toAnchored(el.offsetLeft, el.offsetTop + step, el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight);
+    const next = { ...launcherPos, vy: v.vy, y: v.y };
     setLauncherPos(next);
     saveLauncher(next);
   };
@@ -523,9 +537,13 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
           style={anchoredStyle(launcherPos)}
           className={cn(
             "fixed z-[95] flex h-14 w-14 touch-none select-none items-center justify-center rounded-full bg-gradient-to-br from-accent to-accent-hover text-accent-foreground shadow-xl focus-ring [-webkit-touch-callout:none] [-webkit-user-select:none]",
-            launcherDragging ? "cursor-grabbing scale-110 shadow-2xl" : "cursor-grab transition-transform hover:scale-105",
+            launcherDragging
+              ? "cursor-grabbing scale-110 shadow-2xl"
+              : launcherSnapping
+                ? "cursor-grab transition-[left,right,transform] duration-300 ease-out motion-reduce:transition-none"
+                : "cursor-grab transition-transform hover:scale-105",
           )}
-          aria-label={`${IRIS.name}, Web Insight's agent — tap to open, drag or use arrow keys to move`}
+          aria-label={`${IRIS.name}, Web Insight's agent — tap to open, drag to move, it docks to the nearest side`}
           title={`Ask ${IRIS.name} · drag to move`}
         >
           <IrisAvatar size={48} className="pointer-events-none" />

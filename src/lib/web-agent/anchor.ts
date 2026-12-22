@@ -60,3 +60,16 @@ export function isAnchored(v: unknown): v is Anchored {
   return !!a && (a.hx === "left" || a.hx === "right") && (a.vy === "top" || a.vy === "bottom")
     && typeof a.x === "number" && typeof a.y === "number";
 }
+
+/** Distance the launcher sits from the side it docks to. */
+export const SIDE_GAP = 16;
+
+/**
+ * Dock an anchored position to its nearest side (left or right edge), keeping
+ * its height. toAnchored already picks the side by the element's centre, so
+ * docking only pulls it flush to that side: the floating launcher never rests
+ * in the middle of the screen.
+ */
+export function snapToSide(a: Anchored): Anchored {
+  return { ...a, x: SIDE_GAP };
+}
