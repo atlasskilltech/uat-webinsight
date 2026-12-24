@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { toCsv } from "@/lib/csv-export";
 import { KIND_LABEL, describeActivity, deviceLabel, type ActivityKind } from "@/lib/activity/core";
-import { parseActivityParams, rangeStart } from "@/lib/activity/filters";
+import { parseActivityParams, resolveWindow } from "@/lib/activity/filters";
 import { listActivity } from "@/lib/activity/store";
 
 /** GET /api/admin/activity/export?<same filters as the page> → CSV. Admins only. */
@@ -20,7 +20,7 @@ export async function GET(req: Request) {
 
   const p = parseActivityParams(new URL(req.url).searchParams);
   const rows = await listActivity(
-    { userId: p.user || undefined, kind: p.kind, q: p.q || undefined, from: rangeStart(p.range) },
+    { userId: p.user || undefined, kind: p.kind, q: p.q || undefined, ...resolveWindow(p) },
     MAX_ROWS,
   );
   const csv = toCsv(

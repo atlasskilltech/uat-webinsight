@@ -526,6 +526,7 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
       {!open && (
         <button
           ref={launcherRef}
+          data-activity-ignore // IRIS chat is not part of User Activity
           type="button"
           onPointerDown={onLauncherDown}
           onPointerMove={onLauncherMove}
@@ -554,6 +555,7 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
       {open && (
         <div
           ref={panelRef}
+          data-activity-ignore // IRIS chat is not part of User Activity
           style={phone ? undefined : panelStyle}
           role="dialog"
           aria-label={`${IRIS.name}, Web Insight's agent`}
