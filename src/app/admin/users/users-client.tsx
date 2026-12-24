@@ -2,7 +2,8 @@
 
 import { useActionState, useEffect, useState, useTransition } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { UserPlus, Search, Pencil, Power, ShieldCheck } from "lucide-react";
+import Link from "next/link";
+import { UserPlus, Search, Pencil, Power, ShieldCheck, Activity } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
@@ -228,6 +229,14 @@ export function AdminUsersClient({
                     <TD className="text-muted-2">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : "Never"}</TD>
                     <TD>
                       <div className="flex items-center justify-end gap-1">
+                        <Link
+                          href={`/admin/activity?user=${encodeURIComponent(u.id)}`}
+                          title="View activity"
+                          aria-label={`View activity for ${u.email}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-hover hover:text-foreground focus-ring"
+                        >
+                          <Activity className="h-4 w-4" />
+                        </Link>
                         <Button size="sm" variant="ghost" disabled={pending} onClick={() => setEditUser(u)} title="Edit" aria-label="Edit">
                           <Pencil className="h-4 w-4" />
                         </Button>

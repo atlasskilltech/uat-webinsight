@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { Geist, Geist_Mono } from "next/font/google";
@@ -6,6 +7,7 @@ import "./globals.css";
 import { Providers } from "@/components/providers";
 import { AppShell } from "@/components/shell/app-shell";
 import { WebAgent } from "@/components/shell/web-agent";
+import { ActivityTracker } from "@/components/activity-tracker";
 import { canUseAgentMode } from "@/lib/web-agent/modes";
 import { refreshIrisSettings } from "@/lib/web-agent/settings-store";
 import { getCurrentUser } from "@/lib/auth/session";
@@ -65,6 +67,8 @@ export default async function RootLayout({
         <Providers>
           {user ? <AppShell user={user}>{children}</AppShell> : children}
           {/* Global Web Insight Agent (answers + navigates), on every authed page. */}
+          {/* Page visits + actions for the admin "User Activity" page (best effort, never blocks). */}
+          {user && <Suspense fallback={null}><ActivityTracker /></Suspense>}
           {user && <WebAgent userKey={user.email} canAgent={canUseAgentMode({ role: user.role, accessScope: user.accessScope })} isAdmin={user.role === "admin" && user.accessScope === "full"} />}
         </Providers>
       </body>

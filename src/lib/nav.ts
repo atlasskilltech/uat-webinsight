@@ -17,6 +17,7 @@ import {
   Plug,
   Bot,
   History,
+  Activity,
 } from "lucide-react";
 
 export interface NavItem {
@@ -151,6 +152,14 @@ export const NAV_ITEMS: NavItem[] = [
     label: "User Management",
     icon: Users,
     description: "Manage accounts, roles and access (admins only).",
+    group: "admin",
+    adminOnly: true,
+  },
+  {
+    href: "/admin/activity",
+    label: "User Activity",
+    icon: Activity,
+    description: "Pages each user visited and what they did there (admins only).",
     group: "admin",
     adminOnly: true,
   },
