@@ -420,6 +420,28 @@ CREATE TABLE IF NOT EXISTS `AdminAuditLog` (
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
+-- Pages visited + actions taken by each user (admin "User Activity" page).
+-- Separate from AdminAuditLog (sign-in / account events). No FK to User so
+-- history survives a user being removed. Also created at runtime if missing.
+CREATE TABLE IF NOT EXISTS `UserActivity` (
+    `id` VARCHAR(191) NOT NULL,
+    `userId` VARCHAR(191) NOT NULL,
+    `userEmail` VARCHAR(191) NOT NULL,
+    `userName` VARCHAR(191) NULL,
+    `kind` VARCHAR(32) NOT NULL,
+    `path` VARCHAR(500) NOT NULL,
+    `pageTitle` VARCHAR(255) NULL,
+    `label` VARCHAR(255) NULL,
+    `context` VARCHAR(255) NULL,
+    `ip` VARCHAR(64) NULL,
+    `userAgent` VARCHAR(255) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    INDEX `UserActivity_createdAt_idx`(`createdAt`),
+    INDEX `UserActivity_userId_createdAt_idx`(`userId`, `createdAt`),
+    INDEX `UserActivity_kind_createdAt_idx`(`kind`, `createdAt`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `AppSettings` (
     `id` VARCHAR(191) NOT NULL DEFAULT 'app',
     `siteUrl` VARCHAR(191) NOT NULL DEFAULT 'https://atlasuniversity.edu.in/',
