@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { query } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { parseActivityParams, rangeStart } from "@/lib/activity/filters";
+import { parseActivityParams, resolveWindow } from "@/lib/activity/filters";
 import { listActivity, activityTotals, activityByUser, topPages, type ActivityFilters } from "@/lib/activity/store";
 import { ActivityClient } from "./activity-client";
 
@@ -43,7 +43,7 @@ export default async function UserActivityPage({
     userId: params.user || undefined,
     kind: params.kind,
     q: params.q || undefined,
-    from: rangeStart(params.range),
+    ...resolveWindow(params),
   };
 
   let loadError: string | null = null;

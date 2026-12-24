@@ -95,6 +95,7 @@ export function Topbar({
       <div className="ml-auto flex items-center gap-1.5">
         <button
           onClick={() => window.dispatchEvent(new Event(OPEN_EVENT))}
+          data-activity-ignore // IRIS chat is not part of User Activity
           className="flex items-center gap-2 rounded-lg bg-gradient-to-br from-accent to-accent-hover px-3 py-1.5 text-sm font-medium text-accent-foreground shadow-sm hover:opacity-90 focus-ring"
           title={`Ask ${IRIS.name}, Web Insight's agent`}
         >

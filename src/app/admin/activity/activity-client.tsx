@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
-import { Activity, Download, Eye, MousePointerClick, Search, Users, X } from "lucide-react";
+import { Activity, CalendarRange, Download, Eye, MousePointerClick, Search, Users, X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,18 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { StatCard } from "@/components/ui/stat-card";
 import { fmtDateTime, fmtRelative } from "@/lib/dates";
 import { ACTIVITY_KINDS, KIND_LABEL, describeActivity, deviceLabel, type ActivityKind } from "@/lib/activity/core";
-import { ACTIVITY_RANGES, activityQuery, type ActivityParams } from "@/lib/activity/filters";
+import {
+  ACTIVITY_RANGES,
+  DEFAULT_RANGE,
+  activityQuery,
+  dayWindow,
+  isExplicitRange,
+  localInputToIso,
+  toDateInput,
+  toDateTimeInput,
+  type ActivityParams,
+  type ActivityRange,
+} from "@/lib/activity/filters";
 
 interface Row {
   id: string;
@@ -36,6 +47,31 @@ interface UserSummary {
   pageViews: number;
   actions: number;
   lastSeen: Date | string;
+}
+
+/** True after the first client render (before it, output must match the server). */
+function useMounted(): boolean {
+  const [m, setM] = useState(false);
+  useEffect(() => setM(true), []);
+  return m;
+}
+
+/**
+ * A timestamp in the VIEWER's local time. The server renders in UTC, so the
+ * first render shows a fixed UTC string (identical on server and client: no
+ * hydration mismatch), then switches to local time once mounted.
+ */
+function LocalTime({ value, relative = false }: { value: Date | string; relative?: boolean }) {
+  const mounted = useMounted();
+  const d = new Date(value);
+  const iso = d.toISOString();
+  if (!mounted) return <time dateTime={iso}>{iso.slice(0, 16).replace("T", " ")} UTC</time>;
+  const exact = fmtDateTime(d);
+  return (
+    <time dateTime={iso} title={relative ? exact : fmtRelative(d)}>
+      {relative ? fmtRelative(d) : exact}
+    </time>
+  );
 }
 
 const KIND_TONE: Record<string, "info" | "accent" | "warning"> = { page_view: "info", click: "accent", change: "warning" };
@@ -63,6 +99,61 @@ export function ActivityClient({
   const pathname = usePathname();
   const [q, setQ] = useState(params.q);
 
+  // ── Time range: presets, one particular date, or a custom from–to with time ──
+  // Shown range (may be "custom" before Apply is pressed, without navigating).
+  const [rangeSel, setRangeSel] = useState<ActivityRange>(params.range);
+  // <input type="date|datetime-local"> values are LOCAL time, so they are filled
+  // in after mount (the server renders in UTC and would mismatch).
+  const [day, setDay] = useState("");
+  const [fromIn, setFromIn] = useState("");
+  const [toIn, setToIn] = useState("");
+  const [windowLabel, setWindowLabel] = useState("");
+  useEffect(() => {
+    setRangeSel(params.range);
+    const now = new Date();
+    const from = params.from ? new Date(params.from) : null;
+    const to = params.to ? new Date(params.to) : null;
+    setDay(toDateInput(from ?? now));
+    const weekAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+    setFromIn(toDateTimeInput(from ?? weekAgo));
+    setToIn(to ? toDateTimeInput(to) : "");
+    const fmt = (d: Date) => d.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    if (params.range === "date" && from) {
+      setWindowLabel(`Showing ${from.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}`);
+    } else if (params.range === "custom" && (from || to)) {
+      setWindowLabel(`Showing ${from ? fmt(from) : "the beginning"} → ${to ? fmt(to) : "now"}`);
+    } else {
+      setWindowLabel("");
+    }
+  }, [params.range, params.from, params.to]);
+  const [rangeError, setRangeError] = useState("");
+
+  const onRangeSelect = (r: ActivityRange) => {
+    setRangeError("");
+    if (r === "date") {
+      // Open on today straight away; the date picker changes it.
+      const w = dayWindow(toDateInput(new Date()))!;
+      go({ range: "date", from: w.from, to: w.to });
+    } else if (r === "custom") {
+      setRangeSel("custom"); // show the From/To fields; nothing loads until Apply
+    } else {
+      go({ range: r, from: "", to: "" });
+    }
+  };
+  const onDayChange = (v: string) => {
+    setDay(v);
+    const w = dayWindow(v);
+    if (w) go({ range: "date", from: w.from, to: w.to });
+  };
+  const applyCustom = () => {
+    const from = localInputToIso(fromIn);
+    const to = localInputToIso(toIn);
+    if (!from && !to) return setRangeError("Pick a start, an end, or both.");
+    if (from && to && from >= to) return setRangeError("The end must be after the start.");
+    setRangeError("");
+    go({ range: "custom", from, to });
+  };
+
   const go = (next: Partial<ActivityParams>) => {
     // Any filter change returns to page 1 unless a page is given.
     const qs = activityQuery({ ...params, q, page: 1, ...next });
@@ -72,7 +163,7 @@ export function ActivityClient({
   const totalPages = Math.max(1, Math.ceil(totals.events / pageSize));
   const exportQs = activityQuery({ ...params, page: 1 });
   const selectedUser = users.find((u) => u.id === params.user);
-  const filtered = !!(params.user || params.kind || params.q);
+  const filtered = !!(params.user || params.kind || params.q || isExplicitRange(params.range));
 
   return (
     <div className="space-y-5">
@@ -100,11 +191,11 @@ export function ActivityClient({
         <Select value={params.kind} onChange={(e) => go({ kind: e.target.value as ActivityKind | "" })} className="w-auto" aria-label="Filter by activity type">
           <Options options={[{ value: "", label: "All activity" }, ...ACTIVITY_KINDS.map((k) => ({ value: k, label: KIND_LABEL[k] }))]} />
         </Select>
-        <Select value={params.range} onChange={(e) => go({ range: e.target.value as ActivityParams["range"] })} className="w-auto" aria-label="Time range">
+        <Select value={rangeSel} onChange={(e) => onRangeSelect(e.target.value as ActivityRange)} className="w-auto" aria-label="Time range">
           <Options options={ACTIVITY_RANGES.map((r) => ({ value: r.value, label: r.label }))} />
         </Select>
         {filtered && (
-          <Button variant="ghost" onClick={() => { setQ(""); go({ user: "", kind: "", q: "" }); }}>
+          <Button variant="ghost" onClick={() => { setQ(""); setRangeError(""); go({ user: "", kind: "", q: "", range: DEFAULT_RANGE, from: "", to: "" }); }}>
             <X className="h-4 w-4" /> Clear
           </Button>
         )}
@@ -116,6 +207,41 @@ export function ActivityClient({
           <Download className="h-4 w-4" /> Export CSV
         </a>
       </div>
+
+      {/* One particular date, or a custom from–to window with times */}
+      {rangeSel === "date" && (
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-surface p-3">
+          <label className="text-sm">
+            <span className="mb-1 block text-xs font-medium text-muted">Date</span>
+            <Input type="date" value={day} max={toDateInput(new Date())} onChange={(e) => onDayChange(e.target.value)} className="w-auto" aria-label="Activity date" />
+          </label>
+          <p className="pb-2 text-xs text-muted">The whole day, midnight to midnight, in your local time.</p>
+        </div>
+      )}
+      {rangeSel === "custom" && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            applyCustom();
+          }}
+          className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-surface p-3"
+        >
+          <label className="text-sm">
+            <span className="mb-1 block text-xs font-medium text-muted">From</span>
+            <Input type="datetime-local" value={fromIn} onChange={(e) => setFromIn(e.target.value)} max={toIn || undefined} className="w-auto" aria-label="From date and time" />
+          </label>
+          <label className="text-sm">
+            <span className="mb-1 block text-xs font-medium text-muted">To</span>
+            <Input type="datetime-local" value={toIn} onChange={(e) => setToIn(e.target.value)} min={fromIn || undefined} className="w-auto" aria-label="To date and time" />
+          </label>
+          <Button type="submit">
+            <CalendarRange className="h-4 w-4" /> Apply
+          </Button>
+          <p className="basis-full text-xs text-muted">Your local time. Leave “To” empty to include everything up to now.</p>
+          {rangeError && <p className="basis-full text-sm text-danger" role="alert">{rangeError}</p>}
+        </form>
+      )}
+      {windowLabel && <p className="text-sm text-muted">{windowLabel}.</p>}
 
       {selectedUser && (
         <p className="text-sm text-muted">
@@ -166,7 +292,7 @@ export function ActivityClient({
                       </TD>
                       <TD className="text-right tabular-nums">{u.pageViews.toLocaleString()}</TD>
                       <TD className="text-right tabular-nums">{u.actions.toLocaleString()}</TD>
-                      <TD className="whitespace-nowrap text-muted" title={fmtDateTime(u.lastSeen)}>{fmtRelative(u.lastSeen)}</TD>
+                      <TD className="whitespace-nowrap text-muted"><LocalTime value={u.lastSeen} relative /></TD>
                     </TR>
                   ))}
                 </TBody>
@@ -228,7 +354,7 @@ export function ActivityClient({
               <TBody>
                 {rows.map((r) => (
                   <TR key={r.id}>
-                    <TD className="whitespace-nowrap text-muted" title={fmtRelative(r.createdAt)}>{fmtDateTime(r.createdAt)}</TD>
+                    <TD className="whitespace-nowrap text-muted"><LocalTime value={r.createdAt} /></TD>
                     <TD>
                       <span className="block font-medium text-foreground">{r.userName || r.userEmail}</span>
                       {r.userName && <span className="block text-xs text-muted">{r.userEmail}</span>}

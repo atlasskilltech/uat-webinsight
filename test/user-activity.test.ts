@@ -9,7 +9,17 @@ import {
   deviceLabel,
   MAX_EVENTS_PER_REQUEST,
 } from "@/lib/activity/core";
-import { parseActivityParams, rangeStart, activityQuery, DEFAULT_RANGE } from "@/lib/activity/filters";
+import {
+  parseActivityParams,
+  rangeStart,
+  activityQuery,
+  resolveWindow,
+  dayWindow,
+  localInputToIso,
+  toDateInput,
+  toDateTimeInput,
+  DEFAULT_RANGE,
+} from "@/lib/activity/filters";
 
 const NOW = Date.UTC(2026, 11, 24, 10, 0, 0);
 
@@ -103,7 +113,7 @@ describe("helpers", () => {
 
 describe("activity filters", () => {
   it("parses and validates URL params", () => {
-    expect(parseActivityParams({ kind: "click", range: "30d", page: "3", q: " seo ", user: "u1" })).toEqual({ user: "u1", kind: "click", q: "seo", range: "30d", page: 3 });
+    expect(parseActivityParams({ kind: "click", range: "30d", page: "3", q: " seo ", user: "u1" })).toEqual({ user: "u1", kind: "click", q: "seo", range: "30d", from: "", to: "", page: 3 });
     expect(parseActivityParams({ kind: "drop table", range: "1y", page: "-4" })).toMatchObject({ kind: "", range: DEFAULT_RANGE, page: 1 });
     expect(parseActivityParams(new URLSearchParams("kind=page_view"))).toMatchObject({ kind: "page_view" });
   });
@@ -114,5 +124,41 @@ describe("activity filters", () => {
   it("builds short query strings", () => {
     expect(activityQuery({ range: DEFAULT_RANGE, page: 1 })).toBe("");
     expect(activityQuery({ user: "u1", kind: "click", range: "30d", page: 2 })).toBe("user=u1&kind=click&range=30d&page=2");
+  });
+});
+
+describe("custom dates", () => {
+  const A = "2026-12-20T03:30:00.000Z";
+  const B = "2026-12-24T12:00:00.000Z";
+
+  it("keeps from/to only for an explicit range, and validates them", () => {
+    expect(parseActivityParams({ range: "custom", from: A, to: B })).toMatchObject({ range: "custom", from: A, to: B });
+    expect(parseActivityParams({ range: "7d", from: A, to: B })).toMatchObject({ from: "", to: "" });
+    expect(parseActivityParams({ range: "custom", from: "not-a-date", to: B })).toMatchObject({ from: "", to: B });
+  });
+  it("swaps a window picked backwards", () => {
+    expect(parseActivityParams({ range: "custom", from: B, to: A })).toMatchObject({ from: A, to: B });
+  });
+  it("resolves the query window", () => {
+    expect(resolveWindow({ range: "custom", from: A, to: B })).toEqual({ from: new Date(A), to: new Date(B) });
+    expect(resolveWindow({ range: "custom", from: A, to: "" })).toEqual({ from: new Date(A), to: undefined });
+    expect(resolveWindow({ range: "24h", from: "", to: "" }, NOW)).toEqual({ from: new Date(NOW - 86_400_000) });
+    expect(resolveWindow({ range: "all", from: "", to: "" })).toEqual({ from: undefined });
+  });
+  it("puts from/to in the URL only for explicit ranges", () => {
+    expect(activityQuery({ range: "custom", from: A, to: B })).toBe(`range=custom&from=${encodeURIComponent(A)}&to=${encodeURIComponent(B)}`);
+    expect(activityQuery({ range: "30d", from: A, to: B })).toBe("range=30d");
+  });
+  it("dayWindow covers one whole local day", () => {
+    const w = dayWindow("2026-12-24")!;
+    expect(toDateInput(new Date(w.from))).toBe("2026-12-24");
+    expect(new Date(w.from).getHours()).toBe(0);
+    expect(toDateInput(new Date(w.to))).toBe("2026-12-25");
+    expect(dayWindow("24/12/2026")).toBeNull();
+  });
+  it("local datetime inputs round-trip through ISO", () => {
+    expect(toDateTimeInput(new Date(localInputToIso("2026-12-24T09:45")))).toBe("2026-12-24T09:45");
+    expect(localInputToIso("")).toBe("");
+    expect(localInputToIso("garbage")).toBe("");
   });
 });

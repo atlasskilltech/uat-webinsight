@@ -2,6 +2,7 @@ import "server-only";
 import { query, execute } from "@/lib/db";
 import { createId } from "@/lib/id";
 import type { SafeUser } from "@/lib/auth/types";
+import { IRIS } from "@/lib/iris/persona";
 import { ACTIVITY_KINDS, type ActivityKind, type SanitizedEvent } from "./core";
 
 /**
@@ -126,9 +127,19 @@ export interface ActivityTotals {
   users: number;
 }
 
+/**
+ * IRIS chat is not part of User Activity: the widget is excluded in the browser
+ * (data-activity-ignore), and this hides any IRIS rows recorded before that.
+ * COALESCE so rows with a NULL label/context are never dropped by NOT(NULL).
+ */
+const IRIS_PREFIX = `${IRIS.name}, Web Insight`;
+const NOT_IRIS =
+  "NOT (COALESCE(`label`, '') LIKE ? OR COALESCE(`context`, '') LIKE ? OR COALESCE(`label`, '') LIKE ?)";
+const NOT_IRIS_PARAMS = [`${IRIS_PREFIX}%`, `${IRIS_PREFIX}%`, `Ask ${IRIS.name}%`];
+
 function where(f: ActivityFilters): { sql: string; params: unknown[] } {
-  const c: string[] = [];
-  const p: unknown[] = [];
+  const c: string[] = [NOT_IRIS];
+  const p: unknown[] = [...NOT_IRIS_PARAMS];
   if (f.userId) { c.push("`userId` = ?"); p.push(f.userId); }
   if (f.kind && ACTIVITY_KINDS.includes(f.kind)) { c.push("`kind` = ?"); p.push(f.kind); }
   if (f.from) { c.push("`createdAt` >= ?"); p.push(f.from); }
@@ -138,7 +149,7 @@ function where(f: ActivityFilters): { sql: string; params: unknown[] } {
     const like = `%${f.q}%`;
     p.push(like, like, like, like, like, like);
   }
-  return { sql: c.length ? c.join(" AND ") : "1=1", params: p };
+  return { sql: c.join(" AND "), params: p };
 }
 
 const ROW_COLS = "`id`,`userId`,`userEmail`,`userName`,`kind`,`path`,`pageTitle`,`label`,`context`,`ip`,`userAgent`,`createdAt`";
