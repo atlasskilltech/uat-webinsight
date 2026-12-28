@@ -1,4 +1,5 @@
 import "server-only";
+import { EMAIL_LOGO_CID, EMAIL_LOGO_FILENAME, EMAIL_LOGO_HEIGHT, EMAIL_LOGO_PNG_BASE64, EMAIL_LOGO_WIDTH } from "./email-logo";
 
 /**
  * Minimal transactional-email sender. Supports Resend and SendGrid via their
@@ -22,9 +23,16 @@ export interface SendEmailInput {
   text?: string;
 }
 
-/** WebInsight horizontal logo (dark), shown on the white header strip. */
-export const EMAIL_LOGO_URL =
-  "https://atlasuniversity.edu.in/brands/assets/logos/webinsight/webinsight-horizontal.png";
+/**
+ * Inline logo attachment for every email whose HTML references it. The logo
+ * used to be hot-linked from atlasuniversity.edu.in, which stopped serving it
+ * (404), so mail went out with a broken image. Attaching it (cid:) keeps it
+ * visible regardless of any website.
+ */
+export function inlineLogoAttachment(html: string): { content: string; filename: string; contentType: string; contentId: string } | null {
+  if (!html.includes(`cid:${EMAIL_LOGO_CID}`)) return null;
+  return { content: EMAIL_LOGO_PNG_BASE64, filename: EMAIL_LOGO_FILENAME, contentType: "image/png", contentId: EMAIL_LOGO_CID };
+}
 
 export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
@@ -68,7 +76,7 @@ const EMAIL_RESPONSIVE_STYLE = `<style>
       .ei-hero{padding:22px 20px!important}
       .ei-title{font-size:22px!important}
       .ei-head{padding:16px 20px!important}
-      .ei-logo{height:44px!important}
+      .ei-logo{height:44px!important;width:auto!important}
       .ei-uptime{font-size:10px!important;letter-spacing:.12em!important}
     }
   </style>`;
@@ -79,7 +87,7 @@ function emailHeaderRow(): string {
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
             <tr>
               <td align="left" valign="middle" style="vertical-align:middle">
-                <img src="${EMAIL_LOGO_URL}" alt="Atlas WebInsight" height="52" class="ei-logo" style="height:52px;width:auto;display:block;border:0;outline:none;background:transparent">
+                <img src="cid:${EMAIL_LOGO_CID}" alt="Atlas Web Insight" width="${EMAIL_LOGO_WIDTH}" height="${EMAIL_LOGO_HEIGHT}" class="ei-logo" style="width:${EMAIL_LOGO_WIDTH}px;height:${EMAIL_LOGO_HEIGHT}px;max-width:100%;display:block;border:0;outline:none;text-decoration:none;color:#ffffff;font-family:${FONT};font-size:18px;font-weight:bold">
               </td>
               <td align="right" valign="middle" class="ei-uptime" style="vertical-align:middle;font-family:${FONT};font-size:11px;font-weight:bold;letter-spacing:.18em;color:#d7f0e8;white-space:nowrap">UPTIME MONITOR</td>
             </tr>
@@ -299,6 +307,8 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
     return { ok: false, skipped: true, message: "No recipients configured." };
   }
 
+  const logo = inlineLogoAttachment(input.html);
+
   try {
     if (provider() === "sendgrid") {
       const res = await fetch("https://api.sendgrid.com/v3/mail/send", {
@@ -317,6 +327,9 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
             ...(input.text ? [{ type: "text/plain", value: input.text }] : []),
             { type: "text/html", value: input.html },
           ],
+          ...(logo
+            ? { attachments: [{ content: logo.content, filename: logo.filename, type: logo.contentType, disposition: "inline", content_id: logo.contentId }] }
+            : {}),
         }),
       });
       if (!res.ok) {
@@ -336,6 +349,9 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
         subject: input.subject,
         html: input.html,
         ...(input.text ? { text: input.text } : {}),
+        ...(logo
+          ? { attachments: [{ content: logo.content, filename: logo.filename, content_type: logo.contentType, content_id: logo.contentId }] }
+          : {}),
       }),
     });
     if (!res.ok) {
