@@ -48,3 +48,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# watchdog state (GitHub Actions cache, local test runs)
+/.watchdog-state/

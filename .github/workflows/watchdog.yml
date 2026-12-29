@@ -1,0 +1,90 @@
+name: WebInsight watchdog
+
+# Independent uptime watchdog. Runs on GitHub's machines, NOT on the WebInsight
+# server, so it still emails the team when WebInsight / its server / its
+# database is down. See scripts/watchdog.mjs for the full behaviour.
+#
+# Scheduled workflows only run from the repository's DEFAULT branch.
+
+on:
+  schedule:
+    # Every 10 minutes (GitHub may start scheduled runs a few minutes late).
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "normal = real check · dry-run = check but print emails instead of sending · test-email = send one test email"
+        type: choice
+        default: normal
+        options: [normal, dry-run, test-email]
+
+permissions:
+  contents: read
+  actions: write # to prune old watchdog state caches
+
+concurrency:
+  group: webinsight-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/watchdog.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Last saved site list + current incident, carried between runs.
+      - name: Restore watchdog state
+        uses: actions/cache/restore@v4
+        with:
+          path: .watchdog-state
+          key: watchdog-state-${{ github.run_id }}
+          restore-keys: watchdog-state-
+
+      - name: Run watchdog
+        env:
+          WATCHDOG_APP_URL: ${{ vars.WATCHDOG_APP_URL }}
+          WATCHDOG_SECRET: ${{ secrets.WATCHDOG_SECRET }}
+          EMAIL_PROVIDER: ${{ secrets.EMAIL_PROVIDER }}
+          EMAIL_API_KEY: ${{ secrets.EMAIL_API_KEY }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_FROM_NAME: ${{ vars.WATCHDOG_EMAIL_FROM_NAME }}
+          WATCHDOG_RECIPIENTS: ${{ secrets.WATCHDOG_RECIPIENTS }}
+          WATCHDOG_SITES: ${{ vars.WATCHDOG_SITES }}
+          WATCHDOG_SLOW_MS: ${{ vars.WATCHDOG_SLOW_MS }}
+          WATCHDOG_STALE_MINUTES: ${{ vars.WATCHDOG_STALE_MINUTES }}
+          WATCHDOG_REMINDER_HOURS: ${{ vars.WATCHDOG_REMINDER_HOURS }}
+          MODE: ${{ github.event.inputs.mode || 'normal' }}
+        run: |
+          case "$MODE" in
+            dry-run)    node scripts/watchdog.mjs --dry-run ;;
+            test-email) node scripts/watchdog.mjs --test-email ;;
+            *)          node scripts/watchdog.mjs ;;
+          esac
+
+      - name: Save watchdog state
+        if: always() && hashFiles('.watchdog-state/state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .watchdog-state
+          key: watchdog-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Keep only the 5 newest state caches so they don't pile up.
+      - name: Prune old state caches
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/caches?key=watchdog-state-&sort=created_at&direction=desc&per_page=100" \
+            --jq '.actions_caches[5:][].id' |
+          while read -r id; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/caches/$id" >/dev/null || true
+          done

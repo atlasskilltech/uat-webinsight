@@ -1,0 +1,93 @@
+# Independent watchdog
+
+WebInsight's own downtime alerts run inside the WebInsight server. If WebInsight,
+its server or its database goes down, those alerts stop too. The watchdog covers
+that gap. It runs on **GitHub Actions**, outside our server, and emails the team
+the list of every monitored site that is **down or degraded**.
+
+## How it works
+
+1. **Every 10 minutes** GitHub runs `scripts/watchdog.mjs`
+   (`.github/workflows/watchdog.yml`).
+2. It calls WebInsight's read-only `GET /api/watchdog/snapshot`.
+   - **WebInsight up:** the watchdog saves the site list and alert recipients
+     (kept in the GitHub Actions cache) and sends nothing. WebInsight's own
+     monitor keeps doing the alerting as usual.
+   - **WebInsight down** (no response, proxy 502/504, database unreachable,
+     checked 3 times, 20 s apart): the watchdog checks every site from the
+     last saved list itself and emails the team.
+   - **Monitor stalled:** WebInsight is up but its monitor has not checked any
+     site for 20 minutes. The watchdog steps in the same way.
+3. Sites are checked with the same rules as the in-app monitor:
+   - 🟢 **up:** HTTP 200–399
+   - 🟠 **degraded:** HTTP 4xx, HTTPS broken but plain HTTP works, or slower
+     than 8 s
+   - 🔴 **down:** no response or HTTP 5xx. A down result is re-checked once
+     before it is reported.
+4. **Emails:**
+   - one when the problem starts
+   - one when the list of failing sites changes
+   - a reminder every 6 hours
+   - one "back up" email when WebInsight recovers
+
+The site list and recipients are the ones set in WebInsight
+(Server Inventory, and Settings: alert recipients, CC and instant-alert address).
+A site added while WebInsight is down is picked up once it is back.
+
+## One-time setup
+
+### 1. Server (`.env` on the WebInsight server)
+
+```
+WATCHDOG_SECRET="<long random string, different from CRON_SECRET>"
+```
+
+Generate one with:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+Then restart the app (`pm2 reload uat-webinsight`).
+
+### 2. GitHub (repository, then Settings → Secrets and variables → Actions)
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Variable | `WATCHDOG_APP_URL` | WebInsight public URL, e.g. `https://webinsight.atlasskilltech.app` |
+| Secret | `WATCHDOG_SECRET` | Same value as on the server |
+| Secret | `EMAIL_API_KEY` | Same as the server's `EMAIL_API_KEY` |
+| Secret | `EMAIL_FROM` | Same as the server's `EMAIL_FROM` |
+| Secret | `EMAIL_PROVIDER` | Optional: `sendgrid` if the server uses SendGrid (default `resend`) |
+| Secret | `WATCHDOG_RECIPIENTS` | Optional but recommended: extra or fallback addresses, comma separated. These are always emailed. |
+| Variable | `WATCHDOG_SITES` | Optional: extra or fallback hosts, comma separated |
+| Variable | `WATCHDOG_SLOW_MS` | Optional: slow threshold in ms (default `8000`, `0` = off) |
+| Variable | `WATCHDOG_STALE_MINUTES` | Optional (default `20`) |
+| Variable | `WATCHDOG_REMINDER_HOURS` | Optional (default `6`) |
+| Variable | `WATCHDOG_EMAIL_FROM_NAME` | Optional (default `Atlas Web Insight Watchdog`) |
+
+### 3. Test it
+
+Go to **Actions → WebInsight watchdog → Run workflow** and run these modes in order:
+
+1. `normal`. This saves the first snapshot. The run should be green.
+2. `test-email`. The team should receive a test email.
+3. `dry-run`. This checks the sites and prints any email in the log instead of
+   sending it.
+
+Scheduled runs only start once this workflow is on the repository's **default
+branch** (`staging`).
+
+## Notes
+
+- **GitHub Actions minutes:** each run takes about 1 minute, so about
+  4,300 minutes a month at every 10 minutes. If that is too many for the
+  plan, change the cron in the workflow to `*/15`.
+- GitHub can start scheduled runs a few minutes late. Expect an alert roughly
+  10–20 minutes after an outage.
+- The checks run from GitHub's servers, which are outside India. A site that
+  blocks foreign or data-centre traffic may show as down here even though
+  users can reach it. Leave such hosts out, or expect those false alarms.
+- A red watchdog run (wrong secret or URL, email provider error) sends GitHub's
+  own "workflow failed" notification. It never sends a false "WebInsight is
+  down" email.
