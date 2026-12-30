@@ -27,9 +27,15 @@
  * Environment:
  *   WATCHDOG_APP_URL        WebInsight base URL, e.g. https://webinsight.example.com   (required)
  *   WATCHDOG_SECRET         Same value as WATCHDOG_SECRET in the server .env           (required)
- *   EMAIL_PROVIDER          resend (default) | sendgrid — same as the server
- *   EMAIL_API_KEY           Same as the server                                         (required)
- *   EMAIL_FROM              Same as the server                                         (required)
+ *   Email — EITHER Gmail / any SMTP server (works from GitHub's changing IPs):
+ *   SMTP_USER               Mailbox to send from, e.g. alerts@yourdomain               (smtp)
+ *   SMTP_PASS               Its Google app password (16 characters)                    (smtp)
+ *   SMTP_HOST / SMTP_PORT   Default smtp.gmail.com / 465 (any other port = STARTTLS)
+ *   SMTP_FROM               Optional: a verified Gmail alias to send as (default SMTP_USER)
+ *     SMTP is used whenever SMTP_USER + SMTP_PASS are set (or EMAIL_PROVIDER=smtp).
+ *   — OR an email API (same settings as the server):
+ *   EMAIL_PROVIDER          resend (default) | sendgrid | smtp
+ *   EMAIL_API_KEY / EMAIL_FROM
  *   EMAIL_FROM_NAME         Optional, default "Atlas Web Insight Watchdog"
  *   WATCHDOG_RECIPIENTS     Who the watchdog emails, comma separated               (required)
  *   WATCHDOG_SITES          Optional extra/fallback hosts or URLs (comma separated), used
@@ -44,6 +50,8 @@
  */
 import https from "node:https";
 import http from "node:http";
+import net from "node:net";
+import tls from "node:tls";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -433,16 +441,165 @@ export function buildRecoveryEmail({ incident, now, tz, appUrl }) {
   return { subject, html, text };
 }
 
+// --- SMTP (e.g. Gmail with an app password) — no dependencies ----------------
+
+/** RFC 2047 encode a header value if it is not plain ASCII. */
+export function encodeHeader(value) {
+  const v = String(value ?? "");
+  return /^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${Buffer.from(v, "utf8").toString("base64")}?=`;
+}
+
+function b64Lines(str) {
+  return Buffer.from(str, "utf8").toString("base64").replace(/.{1,76}/g, "$&\r\n");
+}
+
+/** Build a multipart/alternative (text + HTML) MIME message. Pure. */
+export function buildMime({ from, fromName, to, subject, text, html, date = new Date(), boundary }) {
+  const b = boundary || `wd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+  const domain = (from.split("@")[1] || "localhost").replace(/[^a-z0-9.-]/gi, "");
+  const headers = [
+    `From: ${fromName ? `${encodeHeader(fromName)} <${from}>` : from}`,
+    `To: ${to.join(", ")}`,
+    `Subject: ${encodeHeader(subject)}`,
+    `Date: ${date.toUTCString()}`,
+    `Message-ID: <${Date.now().toString(36)}.${Math.random().toString(36).slice(2)}@${domain}>`,
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${b}"`,
+  ];
+  return [
+    ...headers,
+    "",
+    `--${b}`,
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    b64Lines(text ?? ""),
+    `--${b}`,
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    b64Lines(html ?? ""),
+    `--${b}--`,
+    "",
+  ].join("\r\n");
+}
+
+/**
+ * Send one message over SMTP. Port 465 = implicit TLS (Gmail default);
+ * any other port uses STARTTLS. `security: "none"` is for tests only.
+ */
+export function smtpSend({ host, port, user, pass, from, to, message, security, timeoutMs = 30_000 }) {
+  const mode = security || (Number(port) === 465 ? "tls" : "starttls");
+  return new Promise((resolve, reject) => {
+    let socket;
+    let buf = "";
+    let waiter = null;
+    const timer = setTimeout(() => fail(new Error(`SMTP timeout talking to ${host}:${port}`)), timeoutMs);
+    const fail = (e) => {
+      clearTimeout(timer);
+      try { socket?.destroy(); } catch { /* ignore */ }
+      reject(e);
+    };
+    const onData = (chunk) => {
+      buf += chunk.toString("utf8");
+      if (!waiter) return; // keep it buffered until someone reads
+      // A complete reply ends with a line "NNN text" (space after the code).
+      const lines = buf.split("\r\n");
+      for (let i = 0; i < lines.length - 1; i++) {
+        if (/^\d{3}(?: |$)/.test(lines[i])) {
+          const text = lines.slice(0, i + 1).join("\n");
+          buf = lines.slice(i + 1).join("\r\n");
+          const w = waiter;
+          waiter = null;
+          w({ code: Number(lines[i].slice(0, 3)), text });
+          return;
+        }
+      }
+    };
+    const attach = (s) => {
+      s.on("data", onData);
+      s.on("error", fail);
+    };
+    const read = () => new Promise((r) => { waiter = r; onData(""); });
+    const cmd = async (line, expect, label) => {
+      if (line !== null) socket.write(`${line}\r\n`);
+      const r = await read();
+      if (!expect.includes(r.code)) throw new Error(`SMTP ${label ?? line?.split(" ")[0]} failed: ${r.text.slice(0, 300)}`);
+      return r;
+    };
+    const run = async () => {
+      await cmd(null, [220], "greeting");
+      await cmd("EHLO atlas-webinsight-watchdog", [250]);
+      if (mode === "starttls") {
+        await cmd("STARTTLS", [220]);
+        socket.removeListener("data", onData);
+        socket = await new Promise((r, j) => {
+          const t = tls.connect({ socket, servername: host }, () => r(t));
+          t.once("error", j);
+        });
+        attach(socket);
+        await cmd("EHLO atlas-webinsight-watchdog", [250]);
+      }
+      if (user) await cmd(`AUTH PLAIN ${Buffer.from(`\0${user}\0${pass}`, "utf8").toString("base64")}`, [235], "AUTH (check SMTP_USER / SMTP_PASS — Gmail needs an app password)");
+      await cmd(`MAIL FROM:<${from}>`, [250]);
+      for (const rcpt of to) await cmd(`RCPT TO:<${rcpt}>`, [250, 251], `RCPT ${rcpt}`);
+      await cmd("DATA", [354]);
+      // Dot-stuff lines that start with "." (base64 bodies never do; headers might).
+      await cmd(`${message.replace(/\r\n\./g, "\r\n..")}\r\n.`, [250], "message");
+      try { socket.write("QUIT\r\n"); } catch { /* ignore */ }
+      clearTimeout(timer);
+      socket.end();
+      resolve();
+    };
+    const onConnect = () => run().catch(fail);
+    socket =
+      mode === "tls"
+        ? tls.connect({ host, port: Number(port), servername: host }, onConnect)
+        : net.connect({ host, port: Number(port) }, onConnect);
+    attach(socket);
+  });
+}
+
+/** Which email route to use: smtp (Gmail etc.), sendgrid or resend. Pure. */
+export function emailProvider(env) {
+  // SMTP wins whenever its credentials are set, so adding SMTP_USER + SMTP_PASS
+  // is enough even if EMAIL_PROVIDER still says sendgrid (copied from the server).
+  const p = (env.EMAIL_PROVIDER ?? "").trim().toLowerCase();
+  if (p === "smtp" || p === "gmail") return "smtp";
+  if ((env.SMTP_USER ?? "").trim() && (env.SMTP_PASS ?? "").trim()) return "smtp";
+  return p === "sendgrid" ? "sendgrid" : "resend";
+}
+
 async function sendEmail({ to, subject, html, text }, env, dryRun) {
   if (dryRun) {
     console.log(`\n--- [dry-run] email to ${to.join(", ")} ---\n${text}\n---`);
     return { ok: true, message: "dry-run" };
   }
+  const provider = emailProvider(env);
+  const fromName = (env.EMAIL_FROM_NAME ?? "Atlas Web Insight Watchdog").trim();
+
+  if (provider === "smtp") {
+    const user = (env.SMTP_USER ?? "").trim();
+    // Google shows app passwords in groups of 4 ("abcd efgh ijkl mnop"); spaces are not part of it.
+    const pass = (env.SMTP_PASS ?? "").replace(/\s+/g, "");
+    const host = (env.SMTP_HOST ?? "").trim() || "smtp.gmail.com";
+    const port = Number(env.SMTP_PORT) || 465;
+    // Gmail only sends as the signed-in mailbox (or its verified aliases), so the
+    // server's EMAIL_FROM is NOT reused here; set SMTP_FROM only for an alias.
+    const from = (env.SMTP_FROM ?? "").trim() || user;
+    if (!user || !pass) return { ok: false, message: "SMTP_USER / SMTP_PASS are not set in GitHub secrets." };
+    try {
+      const message = buildMime({ from, fromName, to, subject, text, html });
+      await smtpSend({ host, port, user, pass, from, to, message });
+      return { ok: true, message: `sent to ${to.length} recipient(s) via SMTP (${host})` };
+    } catch (e) {
+      return { ok: false, message: e?.message || "SMTP send failed" };
+    }
+  }
+
   const apiKey = (env.EMAIL_API_KEY ?? "").trim();
   const from = (env.EMAIL_FROM ?? "").trim();
-  const fromName = (env.EMAIL_FROM_NAME ?? "Atlas Web Insight Watchdog").trim();
   if (!apiKey || !from) return { ok: false, message: "EMAIL_API_KEY / EMAIL_FROM are not set in GitHub secrets." };
-  const provider = (env.EMAIL_PROVIDER ?? "resend").trim().toLowerCase() === "sendgrid" ? "sendgrid" : "resend";
   try {
     const res =
       provider === "sendgrid"

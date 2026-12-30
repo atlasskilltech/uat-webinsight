@@ -136,3 +136,65 @@ describe("watchdog snapshot (server side)", () => {
     expect(snap.appUrl).toBe("https://wi.example.com");
   });
 });
+
+describe("watchdog: SMTP email", () => {
+  it("prefers SMTP whenever its credentials are set", () => {
+    expect(wd.emailProvider({ SMTP_USER: "a@x.com", SMTP_PASS: "p", EMAIL_PROVIDER: "sendgrid" })).toBe("smtp");
+    expect(wd.emailProvider({ EMAIL_PROVIDER: "smtp" })).toBe("smtp");
+    expect(wd.emailProvider({ EMAIL_PROVIDER: "sendgrid" })).toBe("sendgrid");
+    expect(wd.emailProvider({})).toBe("resend");
+  });
+
+  it("encodes non-ASCII headers and builds a text+HTML message", () => {
+    expect(wd.encodeHeader("plain")).toBe("plain");
+    expect(wd.encodeHeader("🔴 down")).toMatch(/^=\?UTF-8\?B\?.+\?=$/);
+    const mime = wd.buildMime({ from: "me@x.com", fromName: "Watchdog", to: ["a@x.com"], subject: "✅ ok", text: "t", html: "<p>h</p>", boundary: "B" });
+    expect(mime).toContain("From: Watchdog <me@x.com>");
+    expect(mime).toContain('Content-Type: multipart/alternative; boundary="B"');
+    expect(mime).toContain("Content-Type: text/plain; charset=UTF-8");
+    expect(mime).toContain("Content-Type: text/html; charset=UTF-8");
+    expect(mime.trimEnd().endsWith("--B--")).toBe(true);
+  });
+
+  it("talks SMTP end to end and reports a rejected password", async () => {
+    const net = await import("node:net");
+    const seen: string[] = [];
+    const server = net.createServer((s) => {
+      let buf = "";
+      let inData = false;
+      s.write("220 fake ESMTP\r\n");
+      s.on("data", (c) => {
+        buf += c.toString();
+        if (inData) {
+          const i = buf.indexOf("\r\n.\r\n");
+          if (i < 0) return;
+          buf = buf.slice(i + 5);
+          inData = false;
+          s.write("250 queued\r\n");
+        }
+        let j;
+        while (!inData && (j = buf.indexOf("\r\n")) >= 0) {
+          const line = buf.slice(0, j);
+          buf = buf.slice(j + 2);
+          seen.push(line.split(" ")[0]);
+          if (line.startsWith("EHLO")) s.write("250-fake\r\n250 AUTH PLAIN\r\n");
+          else if (line.startsWith("AUTH PLAIN"))
+            s.write(Buffer.from(line.slice(11), "base64").toString() === "\0me@x.com\0good" ? "235 ok\r\n" : "535 5.7.8 bad credentials\r\n");
+          else if (line.startsWith("MAIL") || line.startsWith("RCPT")) s.write("250 ok\r\n");
+          else if (line === "DATA") { s.write("354 go\r\n"); inData = true; }
+          else if (line === "QUIT") s.end("221 bye\r\n");
+        }
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as { port: number }).port;
+    const base = { host: "127.0.0.1", port, user: "me@x.com", from: "me@x.com", to: ["a@x.com", "b@x.com"], message: "Subject: x\r\n\r\nhi", security: "none", timeoutMs: 5000 };
+    try {
+      await wd.smtpSend({ ...base, pass: "good" });
+      expect(seen).toEqual(["EHLO", "AUTH", "MAIL", "RCPT", "RCPT", "DATA"]);
+      await expect(wd.smtpSend({ ...base, pass: "wrong" })).rejects.toThrow(/app password.*535/);
+    } finally {
+      server.close();
+    }
+  });
+});

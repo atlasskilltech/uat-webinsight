@@ -62,9 +62,10 @@ Then restart the app (`pm2 reload uat-webinsight`).
 | --- | --- | --- |
 | Variable | `WATCHDOG_APP_URL` | WebInsight public URL, e.g. `https://webinsight.atlasskilltech.app` |
 | Secret | `WATCHDOG_SECRET` | Same value as on the server |
-| Secret | `EMAIL_API_KEY` | Same as the server's `EMAIL_API_KEY` |
-| Secret | `EMAIL_FROM` | Same as the server's `EMAIL_FROM` |
-| Secret | `EMAIL_PROVIDER` | Optional: `sendgrid` if the server uses SendGrid (default `resend`) |
+| Secret | `SMTP_USER` | **Recommended way to send:** the Gmail / Google Workspace mailbox to send from, e.g. `alerts@atlasuniversity.edu.in` |
+| Secret | `SMTP_PASS` | That mailbox's **Google app password**, 16 characters. Spaces are ignored. |
+| Variable | `SMTP_HOST` / `SMTP_PORT` | Optional, default `smtp.gmail.com` / `465` |
+| Secret | `EMAIL_API_KEY` / `EMAIL_FROM` / `EMAIL_PROVIDER` | Only if you send through Resend or SendGrid instead of SMTP. These are ignored when `SMTP_USER` and `SMTP_PASS` are set. |
 | Secret | `WATCHDOG_RECIPIENTS` | **Required.** The only addresses the watchdog emails, comma separated |
 | Variable | `WATCHDOG_SITES` | Optional: extra or fallback hosts, comma separated |
 | Variable | `WATCHDOG_SLOW_MS` | Optional: slow threshold in ms (default `8000`, `0` = off) |
@@ -83,6 +84,29 @@ Go to **Actions → WebInsight watchdog → Run workflow** and run these modes i
 
 Scheduled runs only start once this workflow is on the repository's **default
 branch** (`staging`).
+
+## Why SMTP (Gmail) instead of SendGrid
+
+GitHub runs each job on a machine with a different IP address. If the SendGrid
+account has **IP Access Management** turned on, it rejects those requests with
+`The requestor's IP Address is not whitelisted`. Gmail SMTP with an app password
+works from any IP address, costs nothing, and its daily limits (about 500
+recipients a day for Gmail, 2,000 for Workspace) are far above what the watchdog
+sends.
+
+### Creating the Google app password
+
+1. Sign in to the mailbox you want to send from, for example a shared alerts
+   mailbox.
+2. Open <https://myaccount.google.com/security> and turn on **2-Step
+   Verification**. App passwords need it.
+3. Open <https://myaccount.google.com/apppasswords>, enter a name such as
+   `WebInsight watchdog`, and click **Create**.
+4. Copy the 16-character password into the GitHub secret `SMTP_PASS`, and the
+   mailbox address into `SMTP_USER`.
+
+If the app passwords page says the setting is not available, your Google
+Workspace admin needs to allow 2-Step Verification for that account.
 
 ## Notes
 
