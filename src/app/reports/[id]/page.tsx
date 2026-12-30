@@ -183,17 +183,8 @@ export default async function ReportDetailPage({ params }: { params: Promise<{ i
           ) : <Empty>No logged operations in this period.</Empty>}
         </Section>
 
-        {/* 8. Competitor findings */}
-        <Section n={8} title="Competitor findings">
-          {data.competitors.length > 0 ? (
-            <ul className="space-y-1">
-              {data.competitors.map((c, i) => <li key={i}>• <strong>{c.organisation}</strong>: {c.observation} <Badge tone="info" className="ml-1">{c.recommendation}</Badge></li>)}
-            </ul>
-          ) : <Empty>No competitor research logged in this period.</Empty>}
-        </Section>
-
-        {/* 9. Recommendations / risks / next week */}
-        <Section n={9} title="Recommendations, risks & next-week priorities">
+        {/* 8. Recommendations / risks / next week */}
+        <Section n={8} title="Recommendations, risks & next-week priorities">
           <div className="space-y-2">
             {data.issues.openPriority.length > 0 && (
               <div>

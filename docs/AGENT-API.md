@@ -2,8 +2,8 @@
 
 Atlas Web Insight exposes a **read-only Agent API** so the ATLAS **IntelligenceOS**
 "super agent" (and its voice assistant) can read this workspace's data — tasks,
-SEO/analytics, page audits, technical issues, server/operations status,
-competitor research and reports — and answer questions about it.
+SEO/analytics, page audits, technical issues, server/operations status
+and reports — and answer questions about it.
 
 It implements the **ATLAS Agent API** contract (`atlas-agent-api/1`), the same
 one the CRM, Dashboard, HRMS and other ATLAS projects use, so IntelligenceOS
@@ -47,7 +47,6 @@ only*. Individual areas:
 | `inspector.read` | Page audits | Page Inspector audits and their rules-based findings. |
 | `issues.read` | Technical issues | The technical SEO issue register. |
 | `operations.read` | Backend & server | Server/asset inventory, monitor state, SSL expiry, operations log. |
-| `competitors.read` | Competitors | Structured competitor research (observations vs assumptions). |
 | `reports.read` | Reports | Generated weekly/monthly reports and their snapshots. |
 | `settings.read` | Site & integrations | Website property and integration connection status (no secrets). **Admins only:** a non-admin acting user is refused it (and the in-app agent never offers it to them), mirroring the admin-only Settings pages. |
 | `invoices.read` | Invoice Agent (finance) | Invoice counts & outstanding totals, invoices (supplier/customer, amounts, due dates, status), what the Invoice Agent has done, and connected inboxes. No bank details or tokens. Reads the separate `atlas_invoice` database; a delegated key is limited to the organisations the acting user belongs to. |
@@ -77,7 +76,6 @@ in the query string.
 | Tasks & work log | `create_task` (`/tasks`), `update_task` (`/tasks/update`), `set_task_status` (`/tasks/status`), `delete_task` (`/tasks/delete`), `add_work_log` (`/work-logs`), `delete_work_log` (`/work-logs/delete`) |
 | Technical issues | `record_issue` (`/issues`), `update_issue` (`/issues/update`), `set_issue_status` (`/issues/status`), `delete_issue` (`/issues/delete`) |
 | Page Inspector | `start_audit` (`/inspector/audits`), `create_issue_from_finding` (`/inspector/findings/issue`), `delete_audit` (`/inspector/audits/delete`) |
-| Competitors | `add_competitor_research` (`/competitors`), `update_competitor_research` (`/competitors/update`), `set_research_status` (`/competitors/status`), `delete_competitor_research` (`/competitors/delete`) |
 | Backend & server | `add_server_asset` (`/operations/assets`), `update_server_asset` (`/operations/assets/update`), `delete_server_asset` (`/operations/assets/delete`), `add_monitored_domain` (`/operations/domains`), `set_domain_environment` (`/operations/domains/environment`), `check_domains_now` (`/operations/domains/check`), `add_ops_log` (`/operations/logs`), `update_ops_log` (`/operations/logs/update`), `delete_ops_log` (`/operations/logs/delete`) |
 | Reports | `create_report` (`/reports`), `update_report` (`/reports/update`), `regenerate_report` (`/reports/regenerate`), `delete_report` (`/reports/delete`) |
 | Invoice Agent (needs `invoices.read` on the key too; finance role per organisation) | `approve_invoice_forward` (`/invoices/forwards/approve`), `dismiss_invoice_forward` (`/invoices/forwards/dismiss`), `forward_invoice_email` (`/invoices/emails/forward`), `sync_invoice_inbox` (`/invoices/inboxes/sync`), `rescan_invoice_inbox` (`/invoices/inboxes/rescan`), `set_invoice_auto_forward` (`/invoices/inboxes/auto-forward`), `disconnect_invoice_inbox` (`/invoices/inboxes/disconnect`), `set_invoice_finance_destination` (`/invoices/settings/destination`), `add_invoice_cc_recipient` / `update_invoice_cc_recipient` / `remove_invoice_cc_recipient` (`/invoices/settings/cc[/update|/remove]`), `add_invoice_sender_filter` / `remove_invoice_sender_filter` (`/invoices/settings/senders[/remove]`), `add_invoice_document_type` / `remove_invoice_document_type` (`/invoices/settings/document-types[/remove]`), `update_invoice_organization` (`/invoices/organizations/update`). Each takes an optional `organization` (id or name). |

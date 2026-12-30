@@ -61,7 +61,7 @@ export function ReportGenerator({ autoOpen }: { autoOpen?: boolean }) {
       <Button size="sm" onClick={() => setOpen(true)}>
         <Plus className="h-4 w-4" /> Generate report
       </Button>
-      <Dialog open={open} onClose={() => setOpen(false)} title="Generate a report" description="Compiles work, website performance, issues, operations and competitor findings for the chosen period." size="lg">
+      <Dialog open={open} onClose={() => setOpen(false)} title="Generate a report" description="Compiles work, website performance, issues and operations for the chosen period." size="lg">
         <form action={action} className="space-y-4">
           <Field label="Quick period">
             <Select value={preset} onChange={(e) => applyPreset(e.target.value)}>

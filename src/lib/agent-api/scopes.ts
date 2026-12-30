@@ -55,11 +55,6 @@ export const SCOPES: ScopeDef[] = [
     description: "Server/asset inventory with monitor state and SSL expiry, plus the operations log.",
   },
   {
-    id: "competitors.read",
-    label: "Competitor intelligence",
-    description: "Structured competitor research, keeping observations separate from assumptions.",
-  },
-  {
     id: "reports.read",
     label: "Reports & history",
     description: "Generated weekly/monthly reports with their executive summaries and stored snapshots.",

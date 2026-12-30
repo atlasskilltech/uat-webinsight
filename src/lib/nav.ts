@@ -6,7 +6,6 @@ import {
   SearchCheck,
   TriangleAlert,
   ServerCog,
-  Telescope,
   FileText,
   Settings,
   Users,
@@ -71,13 +70,6 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Backend & Server",
     icon: ServerCog,
     description: "Server inventory and an operations log for your infra work.",
-    group: "ops",
-  },
-  {
-    href: "/competitors",
-    label: "Competitor Intelligence",
-    icon: Telescope,
-    description: "Structured research into what other institutions do well.",
     group: "ops",
   },
   {

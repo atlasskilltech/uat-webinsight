@@ -255,28 +255,6 @@ export interface OperationsLog {
   updatedAt: Date;
 }
 
-export interface CompetitorResearch {
-  id: string;
-  organisation: string;
-  website: string | null;
-  researchDate: Date;
-  sourceUrl: string | null;
-  observation: string;
-  category: string;
-  evidence: string | null;
-  isAssumption: boolean;
-  relevance: string | null;
-  effort: string;
-  expectedBenefit: string | null;
-  measurement: string | null;
-  recommendation: string;
-  status: string;
-  followUpDate: Date | null;
-  isDemo: boolean;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
 export interface Report {
   id: string;
   title: string;

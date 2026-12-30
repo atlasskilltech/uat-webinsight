@@ -12,7 +12,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const rows: Record<string, Record<string, unknown>> = {
   T1: { id: "T1", title: "Fix sitemap", description: "old", category: "seo", status: "in_progress", priority: "high", dueDate: new Date("2026-12-20T00:00:00Z"), progress: 40, notes: null },
   I1: { id: "I1", title: "Broken canonical", urls: JSON.stringify(["https://a.example/x", "https://a.example/y"]), category: "other", severity: "high", priority: "medium", status: "open", approvalStatus: "pending" },
-  R1: { id: "R1", organisation: "Rival", observation: "New blog", researchDate: new Date("2026-12-01T00:00:00Z"), isAssumption: 1, category: "seo", effort: "medium", recommendation: "investigate", status: "new" },
 };
 
 vi.mock("@/lib/db", () => ({
@@ -37,15 +36,8 @@ const issues = {
   setIssueStatus: vi.fn(async () => {}),
   deleteIssue: vi.fn(async () => {}),
 };
-const competitors = {
-  createResearch: vi.fn(async (_p: unknown, _f: FormData) => ok("Research entry added.")),
-  updateResearch: vi.fn(async (_p: unknown, _f: FormData) => ok("Research entry updated.")),
-  setResearchStatus: vi.fn(async () => {}),
-  deleteResearch: vi.fn(async () => {}),
-};
 vi.mock("@/app/work/actions", () => work);
 vi.mock("@/app/issues/actions", () => issues);
-vi.mock("@/app/competitors/actions", () => competitors);
 vi.mock("@/app/inspector/actions", () => ({ runAudit: vi.fn(async () => ok("Audit complete.", "A1")), deleteAudit: vi.fn(), createIssueFromFinding: vi.fn() }));
 vi.mock("@/app/operations/actions", () => ({}));
 vi.mock("@/app/reports/actions", () => ({}));
@@ -128,9 +120,8 @@ describe("partial updates keep every other field", () => {
     expect(form(issues.updateIssue.mock.calls[0][1])).toMatchObject({ title: "Broken canonical", status: "fixed", urls: "https://a.example/x\nhttps://a.example/y" });
   });
 
-  it("update_competitor_research keeps the assumption flag and dates", async () => {
-    await tool("update_competitor_research").run({ id: "R1", status: "actioned" });
-    expect(form(competitors.updateResearch.mock.calls[0][1])).toMatchObject({ isAssumption: "true", researchDate: "2026-12-01", status: "actioned" });
+  it("offers no competitor research tools (module removed)", () => {
+    expect(allWriteTools().some((t) => /competitor|research/.test(t.name))).toBe(false);
   });
 
   it("an unknown id is reported, not silently ignored", async () => {

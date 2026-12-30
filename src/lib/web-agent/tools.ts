@@ -73,7 +73,6 @@ const ROUTES: Record<string, RouteDef> = {
   inspector: { path: "/inspector", label: "Page Inspector" },
   issues: { path: "/issues", label: "Technical SEO Issues" },
   operations: { path: "/operations", label: "Backend & Server" },
-  competitors: { path: "/competitors", label: "Competitor Intelligence" },
   reports: { path: "/reports", label: "Reports & History" },
   invoices: { path: "/invoices", label: "Invoice Agent" },
   invoice_accounts: { path: "/invoices/email-accounts", label: "Connected inboxes" },
@@ -236,7 +235,7 @@ export function toolsFor(user: AgentUser, opts: { mode?: AgentMode; memory?: boo
     extra.push({
       name: "request_agent_mode",
       description:
-        "CHAT mode only: call this when the user asks you to make a change (create, update or delete tasks, work logs, issues, audits, competitor research, servers, domains, ops log entries or reports, run an audit or a sync…). Nothing is changed; the user is offered a button to switch to Agent mode and re-ask.",
+        "CHAT mode only: call this when the user asks you to make a change (create, update or delete tasks, work logs, issues, audits, servers, domains, ops log entries or reports, run an audit or a sync…). Nothing is changed; the user is offered a button to switch to Agent mode and re-ask.",
       inputSchema: {
         type: "object",
         additionalProperties: false,

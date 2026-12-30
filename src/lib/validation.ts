@@ -12,10 +12,6 @@ import {
   OPS_KIND_VALUES,
   OPS_STATUS_VALUES,
   VERIFICATION_STATUS_VALUES,
-  RESEARCH_CATEGORY_VALUES,
-  RESEARCH_EFFORT_VALUES,
-  RECOMMENDATION_VALUES,
-  RESEARCH_STATUS_VALUES,
   REPORT_TYPE_VALUES,
   REPORT_STATUS_VALUES,
 } from "./enums";
@@ -123,26 +119,6 @@ export const opsLogSchema = z.object({
   httpStatus: optionalInt,
   approvedBy: optionalString,
   responsiblePerson: optionalString,
-});
-
-// --- Competitor research ----------------------------------------------------
-
-export const researchSchema = z.object({
-  organisation: z.string().trim().min(1, "Organisation is required").max(160),
-  website: optionalString,
-  researchDate: z.coerce.date(),
-  sourceUrl: optionalString,
-  observation: z.string().trim().min(1, "Observation is required").max(1000),
-  category: enumOf(RESEARCH_CATEGORY_VALUES, "seo"),
-  evidence: optionalString,
-  isAssumption: z.preprocess((v) => v === "on" || v === "true" || v === true, z.boolean()).default(false),
-  relevance: optionalString,
-  effort: enumOf(RESEARCH_EFFORT_VALUES, "medium"),
-  expectedBenefit: optionalString,
-  measurement: optionalString,
-  recommendation: enumOf(RECOMMENDATION_VALUES, "investigate"),
-  status: enumOf(RESEARCH_STATUS_VALUES, "new"),
-  followUpDate: optionalDate,
 });
 
 // --- Report + settings ------------------------------------------------------

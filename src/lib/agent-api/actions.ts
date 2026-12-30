@@ -17,7 +17,6 @@ import type {
   AuditFinding,
   ServerAsset,
   OperationsLog,
-  CompetitorResearch,
   Report,
 } from "@/lib/models";
 import { getSettings } from "@/lib/settings";
@@ -476,39 +475,6 @@ export const ACTIONS: Action[] = [
         [new Date(from + "T00:00:00Z"), new Date(to + "T23:59:59Z"), limitParam(q.limit)],
       );
       return { total: rows.length, entries: rows };
-    },
-  },
-
-  // ─── Competitor intelligence ─────────────────────────────────────
-  {
-    id: "list_competitors",
-    name: "Competitor research",
-    description:
-      "Structured competitor research, newest first, keeping observations separate from assumptions. Filter by organisation or category. Includes the recommendation and expected benefit.",
-    method: "GET",
-    path: "/competitors",
-    risk: "read",
-    scope: "competitors.read",
-    params: [
-      { name: "organisation", in: "query", type: "string", description: "Part of the organisation / institution name" },
-      { name: "search", in: "query", type: "string", description: "Part of the observation or recommendation" },
-      LIMIT_PARAM,
-    ],
-    run: async ({ query: q }) => {
-      const where: string[] = [];
-      const params: unknown[] = [];
-      const org = likeParam(q.organisation);
-      if (org) { where.push("`organisation` LIKE ?"); params.push(org); }
-      const search = likeParam(q.search);
-      if (search) { where.push("(`observation` LIKE ? OR `recommendation` LIKE ?)"); params.push(search, search); }
-      const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
-      const rows = await query<CompetitorResearch>(
-        "SELECT `id`, `organisation`, `website`, `researchDate`, `sourceUrl`, `observation`, `category`, `evidence`, " +
-          "`isAssumption`, `relevance`, `effort`, `expectedBenefit`, `recommendation`, `status`, `updatedAt` FROM `CompetitorResearch` " +
-          `${clause} ORDER BY \`researchDate\` DESC, \`updatedAt\` DESC LIMIT ?`,
-        [...params, limitParam(q.limit)],
-      );
-      return { total: rows.length, research: rows };
     },
   },
 

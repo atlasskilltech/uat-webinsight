@@ -155,39 +155,6 @@ export const VERIFICATION_STATUSES: readonly Option[] = [
   { value: "n/a", label: "N/A", tone: "neutral" },
 ] as const;
 
-// --- Competitor research ----------------------------------------------------
-
-export const RESEARCH_CATEGORIES: readonly Option[] = [
-  { value: "seo", label: "SEO" },
-  { value: "content", label: "Content" },
-  { value: "admissions", label: "Admissions" },
-  { value: "conversion", label: "Conversion" },
-  { value: "ux", label: "UX" },
-  { value: "automation", label: "Automation" },
-  { value: "technology", label: "Technology" },
-  { value: "operations", label: "Operations" },
-] as const;
-
-export const RESEARCH_EFFORT: readonly Option[] = [
-  { value: "low", label: "Low effort", tone: "success" },
-  { value: "medium", label: "Medium effort", tone: "warning" },
-  { value: "high", label: "High effort", tone: "danger" },
-] as const;
-
-export const RECOMMENDATIONS: readonly Option[] = [
-  { value: "investigate", label: "Investigate", tone: "info" },
-  { value: "pilot", label: "Pilot", tone: "accent" },
-  { value: "adopt", label: "Adopt", tone: "success" },
-  { value: "reject", label: "Reject", tone: "danger" },
-] as const;
-
-export const RESEARCH_STATUSES: readonly Option[] = [
-  { value: "new", label: "New", tone: "info" },
-  { value: "reviewing", label: "Reviewing", tone: "warning" },
-  { value: "actioned", label: "Actioned", tone: "success" },
-  { value: "archived", label: "Archived", tone: "neutral" },
-] as const;
-
 // --- Reports / integrations -------------------------------------------------
 
 export const REPORT_TYPES: readonly Option[] = [
@@ -220,9 +187,5 @@ export const ASSET_STATUS_VALUES = values(ASSET_STATUSES);
 export const OPS_KIND_VALUES = values(OPS_KINDS);
 export const OPS_STATUS_VALUES = values(OPS_STATUSES);
 export const VERIFICATION_STATUS_VALUES = values(VERIFICATION_STATUSES);
-export const RESEARCH_CATEGORY_VALUES = values(RESEARCH_CATEGORIES);
-export const RESEARCH_EFFORT_VALUES = values(RESEARCH_EFFORT);
-export const RECOMMENDATION_VALUES = values(RECOMMENDATIONS);
-export const RESEARCH_STATUS_VALUES = values(RESEARCH_STATUSES);
 export const REPORT_TYPE_VALUES = values(REPORT_TYPES);
 export const REPORT_STATUS_VALUES = values(REPORT_STATUSES);

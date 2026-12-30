@@ -49,7 +49,6 @@ export const VOCAB_SEED: VocabGroup[] = [
       "Technical SEO Issues",
       "Backend & Server",
       "Operations",
-      "Competitor Intelligence",
       "Reports & History",
       "Invoice Agent",
       "Connected inboxes",
