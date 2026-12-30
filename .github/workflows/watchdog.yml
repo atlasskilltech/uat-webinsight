@@ -61,6 +61,7 @@ jobs:
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           SMTP_HOST: ${{ vars.SMTP_HOST }}
           SMTP_PORT: ${{ vars.SMTP_PORT }}
+          SMTP_FROM: ${{ vars.SMTP_FROM }}
           WATCHDOG_RECIPIENTS: ${{ secrets.WATCHDOG_RECIPIENTS }}
           WATCHDOG_SITES: ${{ vars.WATCHDOG_SITES }}
           WATCHDOG_SLOW_MS: ${{ vars.WATCHDOG_SLOW_MS }}
