@@ -60,7 +60,7 @@ function agentUser(u: SafeUser): AgentUser {
 }
 
 const INSTRUCTIONS =
-  `${IRIS.name} (${IRIS.meaning}) is the agent of ${IRIS.portal}: SEO & analytics, tasks and work logs, technical SEO issues, page audits, operations, competitors, reports and the Invoice Agent. ` +
+  `${IRIS.name} (${IRIS.meaning}) is the agent of ${IRIS.portal}: SEO & analytics, tasks and work logs, technical SEO issues, page audits, operations, reports and the Invoice Agent. ` +
   "Read tools (read_*) return the user's data within their access. iris_database reads any table the user's role may see (paged with offset/nextSkip; secret columns never returned). " +
   "iris_ask answers in plain language and may PREPARE a change; a prepared change is only a proposal — show it to the person and call iris_confirm with its id only after they say yes. Never confirm on your own.";
 

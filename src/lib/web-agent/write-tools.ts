@@ -15,10 +15,6 @@ import {
   OPS_KIND_VALUES,
   OPS_STATUS_VALUES,
   VERIFICATION_STATUS_VALUES,
-  RESEARCH_CATEGORY_VALUES,
-  RESEARCH_EFFORT_VALUES,
-  RECOMMENDATION_VALUES,
-  RESEARCH_STATUS_VALUES,
   REPORT_TYPE_VALUES,
   REPORT_STATUS_VALUES,
 } from "@/lib/enums";
@@ -179,7 +175,6 @@ const NAV = {
   work: { path: "/work", label: "My Work" },
   issues: { path: "/issues", label: "Technical SEO Issues" },
   inspector: { path: "/inspector", label: "Page Inspector" },
-  competitors: { path: "/competitors", label: "Competitor Intelligence" },
   operations: { path: "/operations", label: "Backend & Server" },
   reports: { path: "/reports", label: "Reports" },
   settings: { path: "/settings", label: "Settings & Integrations" },
@@ -226,26 +221,6 @@ const ISSUE_PROPS = {
   implementationNotes: s(),
   verificationResult: s(),
   dateDiscovered: s("YYYY-MM-DD"),
-};
-
-const RESEARCH_FIELDS = ["organisation", "website", "researchDate", "sourceUrl", "observation", "category", "evidence", "isAssumption", "relevance", "effort", "expectedBenefit", "measurement", "recommendation", "status", "followUpDate"] as const;
-const RESEARCH_DATES = ["researchDate", "followUpDate"];
-const RESEARCH_PROPS = {
-  organisation: s("Competitor organisation"),
-  website: s(),
-  researchDate: s("YYYY-MM-DD (default today)"),
-  sourceUrl: s(),
-  observation: s("What was observed"),
-  category: enumProp(RESEARCH_CATEGORY_VALUES),
-  evidence: s(),
-  isAssumption: { type: "boolean", description: "true when this is an assumption, not an observation" },
-  relevance: s(),
-  effort: enumProp(RESEARCH_EFFORT_VALUES),
-  expectedBenefit: s(),
-  measurement: s(),
-  recommendation: enumProp(RECOMMENDATION_VALUES),
-  status: enumProp(RESEARCH_STATUS_VALUES),
-  followUpDate: s("YYYY-MM-DD"),
 };
 
 const ASSET_FIELDS = ["type", "name", "provider", "plan", "environment", "version", "url", "status", "sslExpiry", "notes"] as const;
@@ -509,72 +484,6 @@ function catalogue(): WriteTool[] {
       run: async (a) => {
         const { deleteAudit } = await import("@/app/inspector/actions");
         return forEachId("PageAudit", idList(a), deleteAudit, "Deleted", NAV.inspector);
-      },
-    },
-
-    // ── Competitor intelligence ──
-    {
-      name: "add_competitor_research",
-      title: "Add competitor research",
-      apiPath: "/competitors",
-      consequential: true,
-      readback: (a) => `Add competitor research on ${str(a, "organisation") ?? "?"}: "${(str(a, "observation") ?? "").slice(0, 80)}".`,
-      description: "Add a competitor research entry (an observation, its evidence and a recommendation).",
-      inputSchema: obj(["organisation", "observation"], RESEARCH_PROPS),
-      run: async (a) => {
-        const { createResearch } = await import("@/app/competitors/actions");
-        const res = await createResearch(idleState, fd({ ...pick(a, RESEARCH_FIELDS), researchDate: str(a, "researchDate") ?? todayISO() }));
-        return fromState(res, NAV.competitors);
-      },
-    },
-    {
-      name: "update_competitor_research",
-      title: "Update competitor research",
-      apiPath: "/competitors/update",
-      consequential: true,
-      readback: (a) => `Update competitor research ${str(a, "id") ?? "?"}: ${Object.keys(pick(a, RESEARCH_FIELDS)).join(", ") || "no changes"}.`,
-      description: "Change any field of a competitor research entry. Only the fields given change.",
-      inputSchema: obj(["id"], { id: s("Research entry id"), ...RESEARCH_PROPS }),
-      run: async (a) => {
-        const id = str(a, "id");
-        if (!id) return fail("id is required.");
-        const row = await queryOne<Record<string, unknown>>("SELECT * FROM `CompetitorResearch` WHERE `id` = ? LIMIT 1", [id]);
-        if (!row) return fail(`Research entry ${id} not found.`);
-        const current = rowStrings(row, RESEARCH_FIELDS, RESEARCH_DATES);
-        current.isAssumption = row.isAssumption === true || row.isAssumption === 1 || row.isAssumption === "1" ? "true" : "";
-        const merged = merge(RESEARCH_FIELDS, current, a);
-        if (has(a, "isAssumption")) merged.isAssumption = a.isAssumption === true || String(a.isAssumption) === "true" ? "true" : "";
-        const { updateResearch } = await import("@/app/competitors/actions");
-        return fromState(await updateResearch(idleState, fd({ id, ...merged })), NAV.competitors);
-      },
-    },
-    {
-      name: "set_research_status",
-      title: "Change competitor research status",
-      apiPath: "/competitors/status",
-      consequential: true,
-      readback: (a) => `Set competitor research ${idList(a).join(", ")} to ${str(a, "status") ?? "?"}.`,
-      description: "Move one or more competitor research entries to a status.",
-      inputSchema: obj(["id", "status"], { id: ID_PROP, status: enumProp(RESEARCH_STATUS_VALUES) }),
-      run: async (a) => {
-        const status = str(a, "status");
-        if (!status || !RESEARCH_STATUS_VALUES.includes(status)) return fail(`status must be one of: ${RESEARCH_STATUS_VALUES.join(", ")}`);
-        const { setResearchStatus } = await import("@/app/competitors/actions");
-        return forEachId("CompetitorResearch", idList(a), (id) => setResearchStatus(id, status), "Updated", NAV.competitors);
-      },
-    },
-    {
-      name: "delete_competitor_research",
-      title: "Delete competitor research",
-      apiPath: "/competitors/delete",
-      consequential: true,
-      destructive: true,
-      readback: (a) => `DELETE competitor research ${idList(a).join(", ")} permanently.`,
-      description: "Permanently delete one or more competitor research entries.",
-      inputSchema: obj(["id"], { id: ID_PROP }),
-      run: async (a) => {
-        const { deleteResearch } = await import("@/app/competitors/actions");
-        return forEachId("CompetitorResearch", idList(a), deleteResearch, "Deleted", NAV.competitors);
       },
     },
 

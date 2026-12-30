@@ -22,7 +22,6 @@ import { deleteTask } from "@/app/work/actions";
 import { deleteServerAsset } from "@/app/operations/actions";
 import { deleteIssue } from "@/app/issues/actions";
 import { deleteAudit } from "@/app/inspector/actions";
-import { deleteResearch } from "@/app/competitors/actions";
 
 const user = (over: Partial<SafeUser> = {}): SafeUser => ({
   id: "u1", name: "U", email: "u@x.com", role: "user", status: "active",
@@ -35,7 +34,6 @@ const restrictedDeletes: [string, (id: string) => Promise<void>][] = [
   ["operations.deleteServerAsset", deleteServerAsset],
   ["issues.deleteIssue", deleteIssue],
   ["inspector.deleteAudit", deleteAudit],
-  ["competitors.deleteResearch", deleteResearch],
 ];
 
 beforeEach(() => getCurrentUser.mockReset());

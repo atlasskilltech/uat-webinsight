@@ -53,8 +53,6 @@ export function ReportToolbar({
     sections.push(toCsv(["Title", "Severity", "Category"], snapshot.issues.discovered.map((i) => [i.title, i.severity, i.category])));
     sections.push("\nOperations");
     sections.push(toCsv(["Date", "System", "Title", "Kind", "Status"], snapshot.operations.map((o) => [o.occurredAt, o.system, o.title, o.kind, o.status])));
-    sections.push("\nCompetitor findings");
-    sections.push(toCsv(["Organisation", "Observation", "Recommendation", "Category"], snapshot.competitors.map((c) => [c.organisation, c.observation, c.recommendation, c.category])));
     downloadCsv(`${title.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.csv`, sections.join("\n"));
   };
 

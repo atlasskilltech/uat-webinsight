@@ -127,8 +127,8 @@ export async function getMemory(opts: { query: Record<string, string>; scopes: s
   }
 
   const areas = await readableAreas(opts.scopes, opts.user);
-  // The overview / competitors / inspector / settings tables follow their own scopes too.
-  const allAreas = [...new Set([...areas, ...["inspector.read", "competitors.read", "settings.read", "overview.read"].filter((a) => opts.scopes.includes(a))])];
+  // The overview / inspector / settings tables follow their own scopes too.
+  const allAreas = [...new Set([...areas, ...["inspector.read", "settings.read", "overview.read"].filter((a) => opts.scopes.includes(a))])];
   const isAdminView = !opts.user || opts.user.role === "admin";
   const scan = s.scan;
   const building = !!s.inflight;

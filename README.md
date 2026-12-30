@@ -11,7 +11,7 @@ MySQL · Recharts**. Light **and** dark theme, responsive, accessible.
 
 ## What's implemented
 
-Nine modules, all backed by a real persistent database:
+Eight modules, all backed by a real persistent database:
 
 | Module | Route | What it does |
 | --- | --- | --- |
@@ -21,8 +21,7 @@ Nine modules, all backed by a real persistent database:
 | **Page Inspector** | `/inspector` | Audit any URL: on-page/technical SEO (status, indexability, robots, canonical, title/meta, headings, images/alt, links, structured data), optional PageSpeed/Core Web Vitals, and a **rules-based diagnostic engine** that separates *confirmed* issues from *hypotheses*. |
 | **Technical SEO Issues** | `/issues` | Issue register linked to audited URLs, with severity/approval workflow, filters and status summaries. |
 | **Backend & Server** | `/operations` | Server/asset inventory (SSL expiry tracking) + an operations log. Documentation-only — never touches a live server. |
-| **Competitor Intelligence** | `/competitors` | Structured research, with public **observations** explicitly separated from **assumptions**. |
-| **Reports & History** | `/reports` | Generate weekly/monthly reports (12 sections), period comparison, editable executive summary, **Print/PDF** and **CSV** export, saved history. |
+| **Reports & History** | `/reports` | Generate weekly/monthly reports (8 sections), period comparison, editable executive summary, **Print/PDF** and **CSV** export, saved history. |
 | **Settings & Integrations** | `/settings` | Website property, Google connection status, **CSV import**, import history, and demo-data management. |
 | **Agent API (IntelligenceOS)** | `/settings/agent-api` | Generate read-only API keys so the ATLAS **IntelligenceOS** super agent / voice assistant can read this workspace (tasks, SEO, audits, issues, ops, reports). Implements the ATLAS Agent API contract. See [`docs/AGENT-API.md`](docs/AGENT-API.md). |
 
@@ -81,7 +80,7 @@ src/
     work/                    Tasks + daily log (actions, forms, client views)
     seo/                     Search Console + GA4 analytics
     inspector/               Page auditing (+ [id] detail)
-    issues/ operations/ competitors/   Register-style modules
+    issues/ operations/      Register-style modules
     reports/                 Report generation, view, export (+ [id])
     settings/                Property, integrations, CSV import
     api/integrations/google/ OAuth connect + callback routes
@@ -169,7 +168,6 @@ the executive summary and mark the report **Final** when ready to share.
 2. **My Work** → add your current tasks; log what you do each day.
 3. **Page Inspector** → audit 3–5 important URLs (homepage, admissions, a key blog
    post); promote confirmed findings into the **Issues** register.
-4. **Competitors** → log 2–3 public observations from peer universities.
-5. **Reports** → generate your first weekly report on Friday, edit the summary, mark
+4. **Reports** → generate your first weekly report on Friday, edit the summary, mark
    it Final, and export the PDF for management.
 ```

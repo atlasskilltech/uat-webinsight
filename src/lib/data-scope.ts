@@ -63,7 +63,3 @@ export async function issueScope(): Promise<DataScope> {
 export async function operationsScope(): Promise<DataScope> {
   return scopeFromRealCount(await countReal("OperationsLog"));
 }
-
-export async function competitorScope(): Promise<DataScope> {
-  return scopeFromRealCount(await countReal("CompetitorResearch"));
-}

@@ -686,7 +686,7 @@ export function WebAgent({ userKey = "", canAgent = true, isAdmin = false }: { u
                 <p className="text-sm font-semibold text-foreground">I&apos;m {IRIS.name}. How can I help?</p>
                 <p className="text-[11px] text-muted-2">{IRIS.meaning}</p>
                 <p className="mt-1 max-w-xs text-xs text-muted">
-                  I can answer about SEO, tasks, issues, servers, competitors, reports and invoices — and create tasks, log
+                  I can answer about SEO, tasks, issues, servers, reports and invoices — and create tasks, log
                   work, record issues, run audits or take you to any page.
                 </p>
                 <p className="mt-2 text-[11px] text-muted-2">Press <kbd className="rounded border border-border px-1">Space</kbd> to talk · <kbd className="rounded border border-border px-1">Esc</kbd> to stop · {mode === "chat" ? "Chat mode (read-only)" : "Agent mode (changes wait for your confirm)"}</p>

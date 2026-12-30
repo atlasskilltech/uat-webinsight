@@ -1,6 +1,6 @@
 import "server-only";
 import { query, queryOne } from "./db";
-import type { Task, WorkLog, TechnicalIssue, OperationsLog, CompetitorResearch } from "./models";
+import type { Task, WorkLog, TechnicalIssue, OperationsLog } from "./models";
 import { type DateRange, previousPeriod, toISODate } from "./dates";
 import { getSeoWithComparison, getAnalyticsWithComparison, getTopPages } from "./metrics";
 import {
@@ -8,7 +8,6 @@ import {
   workLogScope,
   issueScope,
   operationsScope,
-  competitorScope,
   demoFilter,
 } from "./data-scope";
 
@@ -30,7 +29,6 @@ export interface ReportData {
     openPriority: { title: string; severity: string; status: string; approvalStatus: string }[];
   };
   operations: { occurredAt: string; system: string; title: string; kind: string; status: string }[];
-  competitors: { organisation: string; observation: string; recommendation: string; category: string }[];
 }
 
 export async function buildReportData(range: DateRange): Promise<ReportData> {
@@ -41,20 +39,19 @@ export async function buildReportData(range: DateRange): Promise<ReportData> {
   // metrics are scoped inside the metrics helpers.) Every table queried here
   // has an `isDemo` column in the Prisma schema; TaskActivity, which does not,
   // is not read by this report.
-  const [taskSc, logSc, issueSc, opsSc, compSc] = await Promise.all([
-    taskScope(), workLogScope(), issueScope(), operationsScope(), competitorScope(),
+  const [taskSc, logSc, issueSc, opsSc] = await Promise.all([
+    taskScope(), workLogScope(), issueScope(), operationsScope(),
   ]);
   const taskDemo = demoFilter(taskSc);
   const logDemo = demoFilter(logSc);
   const issueDemo = demoFilter(issueSc);
   const opsDemo = demoFilter(opsSc);
-  const compDemo = demoFilter(compSc);
 
   const [
     completedTasks, inProgressTasks, blockedTasks, overdueRow, logs,
     seo, analytics, topPages,
     discoveredIssues, verifiedIssues, openIssues,
-    ops, competitors,
+    ops,
   ] = await Promise.all([
     query<Task>("SELECT * FROM `Task` WHERE `status`='completed' AND `completedDate` >= ? AND `completedDate` <= ? AND `isDemo`=? ORDER BY `completedDate` DESC", [range.start, range.end, taskDemo]),
     query<Task>("SELECT * FROM `Task` WHERE `status`='in_progress' AND `isDemo`=? ORDER BY `priority` ASC", [taskDemo]),
@@ -68,7 +65,6 @@ export async function buildReportData(range: DateRange): Promise<ReportData> {
     query<TechnicalIssue>("SELECT * FROM `TechnicalIssue` WHERE `status`='verified' AND `dateResolved` >= ? AND `dateResolved` <= ? AND `isDemo`=?", [range.start, range.end, issueDemo]),
     query<TechnicalIssue>("SELECT * FROM `TechnicalIssue` WHERE `status` IN ('open','in_progress') AND `severity` IN ('critical','high') AND `isDemo`=? ORDER BY `severity` ASC", [issueDemo]),
     query<OperationsLog>("SELECT * FROM `OperationsLog` WHERE `occurredAt` >= ? AND `occurredAt` <= ? AND `isDemo`=? ORDER BY `occurredAt` DESC", [range.start, range.end, opsDemo]),
-    query<CompetitorResearch>("SELECT * FROM `CompetitorResearch` WHERE `researchDate` >= ? AND `researchDate` <= ? AND `isDemo`=? ORDER BY `researchDate` DESC", [range.start, range.end, compDemo]),
   ]);
   const overdueCount = Number(overdueRow?.c ?? 0);
 
@@ -93,6 +89,5 @@ export async function buildReportData(range: DateRange): Promise<ReportData> {
       openPriority: openIssues.map((i) => ({ title: i.title, severity: i.severity, status: i.status, approvalStatus: i.approvalStatus })),
     },
     operations: ops.map((o) => ({ occurredAt: toISODate(o.occurredAt), system: o.system, title: o.title, kind: o.kind, status: o.status })),
-    competitors: competitors.map((c) => ({ organisation: c.organisation, observation: c.observation, recommendation: c.recommendation, category: c.category })),
   };
 }

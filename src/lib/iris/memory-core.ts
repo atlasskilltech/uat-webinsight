@@ -84,7 +84,9 @@ const APP_TABLES: Record<string, [string, string]> = {
   AuditFinding: ["inspector.read", "Rules-based findings from each page audit"],
   ServerAsset: ["operations.read", "Server / asset inventory with uptime monitoring and SSL expiry"],
   OperationsLog: ["operations.read", "Operations log of incidents, maintenance and investigations"],
-  CompetitorResearch: ["competitors.read", "Competitor research (observations vs assumptions)"],
+  // Retired module (Competitor Intelligence was removed): its data is kept but
+  // mapped to a scope no key or user can hold, so IRIS never reads it.
+  CompetitorResearch: ["competitors.read", "Competitor research (retired module)"],
   Report: ["reports.read", "Generated weekly / monthly reports with stored snapshots"],
   Integration: ["settings.read", "Google integration connection status"],
   AppSettings: ["settings.read", "Workspace settings (website property, timezone, alerts)"],
