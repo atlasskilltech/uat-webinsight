@@ -10,7 +10,7 @@ the list of every monitored site that is **down or degraded**.
 1. **Every 10 minutes** GitHub runs `scripts/watchdog.mjs`
    (`.github/workflows/watchdog.yml`).
 2. It calls WebInsight's read-only `GET /api/watchdog/snapshot`.
-   - **WebInsight up:** the watchdog saves the site list and alert recipients
+   - **WebInsight up:** the watchdog saves the site list
      (kept in the GitHub Actions cache) and sends nothing. WebInsight's own
      monitor keeps doing the alerting as usual.
    - **WebInsight down** (no response, proxy 502/504, database unreachable,
@@ -30,9 +30,15 @@ the list of every monitored site that is **down or degraded**.
    - a reminder every 6 hours
    - one "back up" email when WebInsight recovers
 
-The site list and recipients are the ones set in WebInsight
-(Server Inventory, and Settings: alert recipients, CC and instant-alert address).
-A site added while WebInsight is down is picked up once it is back.
+**Who gets watchdog emails:** only the addresses in the GitHub secret
+`WATCHDOG_RECIPIENTS`. The alert recipients, CC and instant-alert address in
+WebInsight Settings are **not** emailed by the watchdog. They keep getting
+WebInsight's own alerts while it is up. To change who the watchdog emails, update
+the `WATCHDOG_RECIPIENTS` secret. GitHub never shows a secret's current value, so
+enter the full list each time.
+
+The site list comes from WebInsight's Server Inventory. A site added while
+WebInsight is down is picked up once it is back.
 
 ## One-time setup
 
@@ -59,7 +65,7 @@ Then restart the app (`pm2 reload uat-webinsight`).
 | Secret | `EMAIL_API_KEY` | Same as the server's `EMAIL_API_KEY` |
 | Secret | `EMAIL_FROM` | Same as the server's `EMAIL_FROM` |
 | Secret | `EMAIL_PROVIDER` | Optional: `sendgrid` if the server uses SendGrid (default `resend`) |
-| Secret | `WATCHDOG_RECIPIENTS` | Optional but recommended: extra or fallback addresses, comma separated. These are always emailed. |
+| Secret | `WATCHDOG_RECIPIENTS` | **Required.** The only addresses the watchdog emails, comma separated |
 | Variable | `WATCHDOG_SITES` | Optional: extra or fallback hosts, comma separated |
 | Variable | `WATCHDOG_SLOW_MS` | Optional: slow threshold in ms (default `8000`, `0` = off) |
 | Variable | `WATCHDOG_STALE_MINUTES` | Optional (default `20`) |
