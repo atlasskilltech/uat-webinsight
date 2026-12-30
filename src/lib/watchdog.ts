@@ -2,7 +2,6 @@ import "server-only";
 import { query, queryOne } from "./db";
 import type { AppSettings, ServerAsset } from "./models";
 import { effectiveEnvironment, normaliseHost } from "./domain-monitor";
-import { parseRecipients } from "./email";
 
 /**
  * Snapshot served to the external watchdog (GitHub Actions, see
@@ -10,8 +9,9 @@ import { parseRecipients } from "./email";
  *
  * The watchdog fetches this while WebInsight is up and keeps the last copy, so
  * that when WebInsight (or its server / database) goes down it still knows
- * which sites to check and who to email. A successful response also proves the
- * app and its database are healthy.
+ * which sites to check. A successful response also proves the app and its
+ * database are healthy. Who the watchdog emails is configured only in GitHub
+ * (WATCHDOG_RECIPIENTS), never taken from here.
  *
  * Read-only: this never writes to the database.
  */
@@ -30,7 +30,6 @@ export interface WatchdogSnapshot {
   lastMonitorRunAt: string | null;
   timezone: string;
   appUrl: string | null;
-  recipients: string[];
   sites: WatchdogSite[];
 }
 
@@ -39,7 +38,7 @@ type SiteRow = Pick<ServerAsset, "name" | "url" | "environment">;
 /** Pure: turn DB rows + settings into the snapshot (deduped by host). */
 export function buildWatchdogSnapshot(input: {
   rows: SiteRow[];
-  settings: Pick<AppSettings, "alertRecipients" | "alertCc" | "instantAlertEmail" | "timezone"> | null;
+  settings: Pick<AppSettings, "timezone"> | null;
   lastMonitorRunAt: Date | string | null;
   appUrl: string | null;
   now: Date;
@@ -60,16 +59,6 @@ export function buildWatchdogSnapshot(input: {
   sites.sort((a, b) => a.name.localeCompare(b.name));
 
   const s = input.settings;
-  const all = [
-    ...parseRecipients(s?.alertRecipients),
-    ...parseRecipients(s?.alertCc),
-    ...parseRecipients(s?.instantAlertEmail),
-  ];
-  const recipients: string[] = [];
-  for (const r of all) {
-    if (!recipients.some((x) => x.toLowerCase() === r.toLowerCase())) recipients.push(r);
-  }
-
   const last = input.lastMonitorRunAt ? new Date(input.lastMonitorRunAt) : null;
   return {
     ok: true,
@@ -77,7 +66,6 @@ export function buildWatchdogSnapshot(input: {
     lastMonitorRunAt: last && !Number.isNaN(last.getTime()) ? last.toISOString() : null,
     timezone: s?.timezone || "Asia/Kolkata",
     appUrl: input.appUrl ? input.appUrl.replace(/\/+$/, "") : null,
-    recipients,
     sites,
   };
 }
@@ -86,7 +74,7 @@ export function buildWatchdogSnapshot(input: {
  * Load the snapshot from the database. Throws if the database is unreachable
  * (the route turns that into a 503, which the watchdog treats as "down").
  * Settings are read directly (not via getSettings, which silently falls back to
- * defaults) so a DB blip can never hand the watchdog an empty recipient list.
+ * defaults) so a DB failure is reported as one.
  */
 export async function loadWatchdogSnapshot(now = new Date()): Promise<WatchdogSnapshot> {
   const rows = await query<SiteRow>(
@@ -95,7 +83,7 @@ export async function loadWatchdogSnapshot(now = new Date()): Promise<WatchdogSn
   const last = await queryOne<{ last: Date | null }>(
     "SELECT MAX(`lastCheckedAt`) AS `last` FROM `ServerAsset` WHERE `monitorEnabled` = 1 OR `type` IN ('domain','subdomain')",
   );
-  const settings = await queryOne<AppSettings>("SELECT * FROM `AppSettings` WHERE `id` = ?", ["app"]);
+  const settings = await queryOne<Pick<AppSettings, "timezone">>("SELECT `timezone` FROM `AppSettings` WHERE `id` = ?", ["app"]);
   return buildWatchdogSnapshot({
     rows,
     settings,

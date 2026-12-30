@@ -115,7 +115,7 @@ describe("watchdog: emails", () => {
 });
 
 describe("watchdog snapshot (server side)", () => {
-  it("dedupes sites, derives environment and merges all alert recipients", () => {
+  it("dedupes sites, derives environment and exposes no email addresses", () => {
     const snap = buildWatchdogSnapshot({
       rows: [
         { name: "Atlas", url: "https://atlasuniversity.edu.in/", environment: null },
@@ -123,14 +123,15 @@ describe("watchdog snapshot (server side)", () => {
         { name: "uat.atlasuniversity.edu.in", url: null, environment: null },
         { name: "garbage", url: null, environment: null },
       ],
-      settings: { alertRecipients: "a@x.com, b@x.com", alertCc: "B@x.com\nc@x.com", instantAlertEmail: "d@x.com", timezone: "Asia/Kolkata" },
+      settings: { timezone: "Asia/Kolkata" },
       lastMonitorRunAt: t0,
       appUrl: "https://wi.example.com/",
       now: t0,
     });
     expect(snap.sites.map((s) => s.host)).toEqual(["atlasuniversity.edu.in", "uat.atlasuniversity.edu.in"]);
     expect(snap.sites[1].environment).toBe("uat");
-    expect(snap.recipients).toEqual(["a@x.com", "b@x.com", "c@x.com", "d@x.com"]);
+    expect(snap).not.toHaveProperty("recipients");
+    expect(JSON.stringify(snap)).not.toContain("@");
     expect(snap.lastMonitorRunAt).toBe(t0.toISOString());
     expect(snap.appUrl).toBe("https://wi.example.com");
   });

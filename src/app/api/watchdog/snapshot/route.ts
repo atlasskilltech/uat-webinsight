@@ -4,8 +4,8 @@ import { loadWatchdogSnapshot } from "@/lib/watchdog";
 
 /**
  * GET /api/watchdog/snapshot — read-only feed for the external watchdog
- * (.github/workflows/watchdog.yml). Returns the monitored-site list, alert
- * recipients and the last monitor run time. A 200 here also means the app and
+ * (.github/workflows/watchdog.yml). Returns the monitored-site list, display
+ * timezone and the last monitor run time (no email addresses). A 200 here also means the app and
  * its database are healthy.
  *
  * Protected by its own bearer token, WATCHDOG_SECRET (deliberately separate

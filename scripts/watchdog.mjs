@@ -8,13 +8,14 @@
  *
  * Every run:
  *  1. Calls WebInsight's /api/watchdog/snapshot.
- *     - 200  -> WebInsight is up. Save the site list + recipients for later.
+ *     - 200  -> WebInsight is up. Save the site list for later.
  *               If WebInsight's own monitor has not run for a while, treat it
  *               as "monitor stalled" and step in (step 2).
  *     - else -> WebInsight is DOWN (after retries). Step in (step 2).
  *  2. When stepping in: check every site from the last saved list using the
  *     same rules as WebInsight's monitor (src/lib/domain-monitor.ts) and email
- *     the team the list of sites that are down or degraded.
+ *     the list of sites that are down or degraded to WATCHDOG_RECIPIENTS only
+ *     (the alert recipients in WebInsight Settings are NOT emailed by the watchdog).
  *  3. Emails once when the problem starts, again only if the set of failing
  *     sites changes, a reminder every few hours, and once when WebInsight is
  *     back (its own monitor then takes over again). While WebInsight is
@@ -30,8 +31,7 @@
  *   EMAIL_API_KEY           Same as the server                                         (required)
  *   EMAIL_FROM              Same as the server                                         (required)
  *   EMAIL_FROM_NAME         Optional, default "Atlas Web Insight Watchdog"
- *   WATCHDOG_RECIPIENTS     Optional extra/fallback recipients (comma separated). Always
- *                           emailed, in addition to the recipients saved from WebInsight.
+ *   WATCHDOG_RECIPIENTS     Who the watchdog emails, comma separated               (required)
  *   WATCHDOG_SITES          Optional extra/fallback hosts or URLs (comma separated), used
  *                           in addition to the saved list (e.g. before the first snapshot).
  *   WATCHDOG_SLOW_MS        A site slower than this is "degraded" (default 8000; 0 = off).
@@ -500,8 +500,8 @@ async function main() {
   const state = loadState(stateFile);
 
   if (args.has("--test-email")) {
-    const to = mergeRecipients(state.snapshot?.recipients, parseList(env.WATCHDOG_RECIPIENTS));
-    if (!to.length) throw new Error("No recipients: set WATCHDOG_RECIPIENTS or let the watchdog save a snapshot first.");
+    const to = mergeRecipients(parseList(env.WATCHDOG_RECIPIENTS));
+    if (!to.length) throw new Error("No recipients: set the WATCHDOG_RECIPIENTS secret in GitHub.");
     const subject = "✅ WebInsight watchdog test email";
     const r = await sendEmail(
       { to, subject, text: "The WebInsight watchdog can send email. You will be alerted here if WebInsight goes down.", html: layout({ title: subject, intro: "<p>The WebInsight watchdog can send email. You will be alerted here if WebInsight goes down.</p>", bodyHtml: "", footer: "Sent by the WebInsight watchdog running on GitHub Actions." }) },
@@ -540,7 +540,8 @@ async function main() {
 
   const snap = state.snapshot;
   const tz = snap?.timezone || "Asia/Kolkata";
-  const recipients = mergeRecipients(snap?.recipients, parseList(env.WATCHDOG_RECIPIENTS));
+  // Only the addresses configured in GitHub — never the WebInsight Settings recipients.
+  const recipients = mergeRecipients(parseList(env.WATCHDOG_RECIPIENTS));
 
   // Only check sites when stepping in — while WebInsight is healthy its own monitor does it.
   let problems = [];
@@ -570,7 +571,7 @@ async function main() {
 
   if (!recipients.length) {
     saveState(stateFile, state); // keep the new snapshot; retry the email next run
-    console.error("[watchdog] would email but there are no recipients (set alert recipients in WebInsight Settings or WATCHDOG_RECIPIENTS).");
+    console.error("[watchdog] would email but there are no recipients (set the WATCHDOG_RECIPIENTS secret in GitHub).");
     process.exitCode = 1;
     return;
   }
