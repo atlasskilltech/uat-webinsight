@@ -28,6 +28,10 @@ concurrency:
 
 jobs:
   watchdog:
+    # Set the repository variable WATCHDOG_GITHUB_SCHEDULE=off once the watchdog
+    # runs on a server (docs/WATCHDOG.md), so scheduled runs here don't send
+    # duplicate emails. Manual "Run workflow" runs still work.
+    if: github.event_name != 'schedule' || vars.WATCHDOG_GITHUB_SCHEDULE != 'off'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:

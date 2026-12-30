@@ -85,6 +85,91 @@ Go to **Actions → WebInsight watchdog → Run workflow** and run these modes i
 Scheduled runs only start once this workflow is on the repository's **default
 branch** (`staging`).
 
+## Fast alerts (within 2 minutes): run it on a server
+
+GitHub can't run a schedule more often than every 5 minutes and often starts
+scheduled runs late, so on GitHub an alert takes about 10–20 minutes. For alerts
+within about **2 minutes**, run the same script under **pm2** on a separate,
+always-on server, checking every **30 seconds**.
+
+**How fast:** at most 30 s until the next check, about 5–21 s to confirm
+WebInsight is down, and up to about 27 s to check the sites. That is under
+about 80 s in the slowest case. In testing, a stopped WebInsight produced the
+DOWN email in 20 s.
+
+**The server must not be the WebInsight server**, or hosted with it on the same
+machine, otherwise it goes down too. Any small always-on Linux machine with
+Node.js 18+ and outbound internet works, for example a small AWS instance in a
+different account or region, or another existing server.
+
+### Install (on the watchdog server)
+
+1. Install Node.js 18+ and pm2, if they aren't installed already:
+
+   ```bash
+   sudo npm install -g pm2
+   ```
+
+2. Create a folder and download the script (one file, no dependencies):
+
+   ```bash
+   mkdir -p /home/ubuntu/webinsight-watchdog && cd /home/ubuntu/webinsight-watchdog
+   ```
+
+   Copy `scripts/watchdog.mjs` and `scripts/watchdog.env.example` from this
+   repository into that folder (with `scp`, or `git clone` the repository and
+   copy them). Then:
+
+   ```bash
+   cp watchdog.env.example watchdog.env && chmod 600 watchdog.env && nano watchdog.env
+   ```
+
+   Fill in `WATCHDOG_SECRET`, `WATCHDOG_RECIPIENTS`, `SMTP_USER` and `SMTP_PASS`.
+   These are the same values as in GitHub.
+
+3. Check that email works:
+
+   ```bash
+   node watchdog.mjs --env-file watchdog.env --test-email
+   ```
+
+4. Check one real run (it should say `WebInsight is up; saved N site(s)`):
+
+   ```bash
+   node watchdog.mjs --env-file watchdog.env
+   ```
+
+5. Start it under pm2, checking every 30 seconds, and keep it running after a
+   reboot:
+
+   ```bash
+   pm2 start watchdog.mjs --name webinsight-watchdog -- --env-file /home/ubuntu/webinsight-watchdog/watchdog.env --loop 30
+   ```
+
+   ```bash
+   pm2 save && pm2 startup
+   ```
+
+   `pm2 startup` prints one `sudo ...` command. Run it.
+
+6. Watch the log (`Ctrl+C` to leave):
+
+   ```bash
+   pm2 logs webinsight-watchdog
+   ```
+
+7. Turn off the GitHub schedule so it doesn't send duplicate emails. In
+   GitHub, add the repository **variable** `WATCHDOG_GITHUB_SCHEDULE` with value
+   `off`. Manual **Run workflow** runs still work.
+
+### Updating the script later
+
+Copy the new `watchdog.mjs` over the old one, then run:
+
+```bash
+pm2 restart webinsight-watchdog
+```
+
 ## Why SMTP (Gmail) instead of SendGrid
 
 GitHub runs each job on a machine with a different IP address. If the SendGrid

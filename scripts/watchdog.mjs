@@ -2,8 +2,9 @@
 /**
  * Atlas WebInsight — independent watchdog.
  *
- * Runs OUTSIDE the WebInsight server (on GitHub Actions, see
- * .github/workflows/watchdog.yml), so it keeps working when WebInsight, its
+ * Runs OUTSIDE the WebInsight server — on GitHub Actions (see
+ * .github/workflows/watchdog.yml) or under pm2 on a separate server (docs/WATCHDOG.md),
+ * so it keeps working when WebInsight, its
  * server or its database is down. Plain Node 20, no dependencies.
  *
  * Every run:
@@ -44,9 +45,15 @@
  *   WATCHDOG_STALE_MINUTES  WebInsight's monitor counts as stalled after this (default 20).
  *   WATCHDOG_REMINDER_HOURS Reminder interval while a problem lasts (default 6).
  *   WATCHDOG_STATE_FILE     Default .watchdog-state/state.json
+ *   WATCHDOG_MIN_UPDATE_MINUTES  Min gap between "update" emails (default 5)
+ *   Speed (defaults suit GitHub; the server setup in docs/WATCHDOG.md uses faster ones):
+ *   WATCHDOG_APP_ATTEMPTS / WATCHDOG_APP_RETRY_SECONDS / WATCHDOG_APP_TIMEOUT_SECONDS  (3 / 20 / 20)
+ *   WATCHDOG_PROBE_TIMEOUT_SECONDS / WATCHDOG_SITE_RETRY_SECONDS                      (10 / 5)
  *
  * Flags:  --dry-run      print emails instead of sending
  *         --test-email   send one test email to the recipients and exit
+ *         --env-file F   read settings from a KEY=VALUE file (server install)
+ *         --loop N       keep running, one check every N seconds (server install, under pm2)
  */
 import https from "node:https";
 import http from "node:http";
@@ -57,7 +64,9 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 // Kept in step with src/lib/domain-monitor.ts.
-const PROBE_TIMEOUT_MS = 10_000;
+// Per-request timeout for site checks; WATCHDOG_PROBE_TIMEOUT_SECONDS overrides it.
+let PROBE_TIMEOUT_MS = 10_000;
+let SITE_RETRY_DELAY_MS = 5_000;
 const MAX_REDIRECTS = 5;
 const CONCURRENCY = 10;
 const UA = "AtlasWebInsight-Watchdog/1.0";
@@ -226,7 +235,7 @@ export async function checkHost(host, slowMs) {
 async function checkWithRetry(host, slowMs) {
   const first = await checkHost(host, slowMs);
   if (first.state !== "down") return first;
-  await sleep(5000);
+  await sleep(SITE_RETRY_DELAY_MS);
   return checkHost(host, slowMs);
 }
 
@@ -280,17 +289,17 @@ export function mergeRecipients(...lists) {
  * One attempt at the snapshot endpoint.
  *   { status: "up", snapshot } | { status: "down", reason } | { status: "config_error", reason }
  */
-async function fetchSnapshotOnce(appUrl, secret) {
+async function fetchSnapshotOnce(appUrl, secret, timeoutMs = 20_000) {
   const url = `${appUrl.replace(/\/+$/, "")}/api/watchdog/snapshot`;
   let res;
   try {
     res = await fetch(url, {
       headers: { Authorization: `Bearer ${secret}`, "User-Agent": UA, Accept: "application/json" },
       redirect: "manual",
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
-    const msg = e?.name === "TimeoutError" ? "no response within 20s" : (e?.cause?.code || e?.message || "connection failed");
+    const msg = e?.name === "TimeoutError" ? `no response within ${Math.round(timeoutMs / 1000)}s` : (e?.cause?.code || e?.message || "connection failed");
     return { status: "down", reason: `WebInsight is not responding (${msg})` };
   }
   let body = null;
@@ -310,10 +319,10 @@ async function fetchSnapshotOnce(appUrl, secret) {
 }
 
 /** Retry so a single blip (deploy restart, network hiccup) is not an outage. */
-async function fetchSnapshot(appUrl, secret, attempts = 3, gapMs = 20_000) {
+async function fetchSnapshot(appUrl, secret, attempts = 3, gapMs = 20_000, timeoutMs = 20_000) {
   let last;
   for (let i = 0; i < attempts; i++) {
-    last = await fetchSnapshotOnce(appUrl, secret);
+    last = await fetchSnapshotOnce(appUrl, secret, timeoutMs);
     if (last.status !== "down") return last;
     if (i < attempts - 1) await sleep(gapMs);
   }
@@ -334,7 +343,7 @@ export function incidentSignature(kind, problems) {
  * Returns { email: null | "started" | "changed" | "reminder" | "recovered", incident }.
  * The caller should only persist `incident` if the email (if any) was sent.
  */
-export function decide(prevIncident, obs, now, { reminderMs }) {
+export function decide(prevIncident, obs, now, { reminderMs, minUpdateMs = 0 }) {
   const nowIso = new Date(now).toISOString();
   if (!obs.kind) {
     return prevIncident ? { email: "recovered", incident: null } : { email: null, incident: null };
@@ -344,10 +353,14 @@ export function decide(prevIncident, obs, now, { reminderMs }) {
     return { email: "started", incident: { kind: obs.kind, reason: obs.reason, since: nowIso, lastEmailAt: nowIso, signature } };
   }
   const base = { ...prevIncident, kind: obs.kind, reason: obs.reason };
+  const sinceLastEmail = new Date(now).getTime() - new Date(prevIncident.lastEmailAt).getTime();
   if (signature !== prevIncident.signature) {
+    // Don't flood the inbox when a flaky site flips every check: hold "update"
+    // emails until minUpdateMs after the last email (the change is sent then).
+    if (sinceLastEmail < minUpdateMs) return { email: null, incident: base };
     return { email: "changed", incident: { ...base, lastEmailAt: nowIso, signature } };
   }
-  if (new Date(now).getTime() - new Date(prevIncident.lastEmailAt).getTime() >= reminderMs) {
+  if (sinceLastEmail >= reminderMs) {
     return { email: "reminder", incident: { ...base, lastEmailAt: nowIso } };
   }
   return { email: null, incident: base };
@@ -416,7 +429,7 @@ export function buildIncidentEmail({ type, incident, problems, total, snapshotAt
     total === 0
       ? `<p style="color:#b91c1c">No saved site list yet — set WATCHDOG_SITES in GitHub, or let the watchdog run once while WebInsight is up.</p>`
       : `<p style="color:#6b7280;font-size:12px;margin:0">Site list as saved from WebInsight on ${escapeHtml(snapshotAt ? fmtTime(snapshotAt, tz) : "—")}.</p>`;
-  const footer = `Sent by the WebInsight watchdog running on GitHub Actions (outside the WebInsight server). You will get an email when the list of failing sites changes, a reminder every few hours, and one when WebInsight is back.${appUrl ? ` WebInsight: ${escapeHtml(appUrl)}` : ""}`;
+  const footer = `Sent by the WebInsight watchdog, which runs outside the WebInsight server. You will get an email when the list of failing sites changes, a reminder every few hours, and one when WebInsight is back.${appUrl ? ` WebInsight: ${escapeHtml(appUrl)}` : ""}`;
   const html = layout({ title: subject, intro, bodyHtml: problemsTable(problems) + listNote, footer });
   const text = [
     subject,
@@ -436,7 +449,7 @@ export function buildRecoveryEmail({ incident, now, tz, appUrl }) {
   const subject = `✅ ${what} — outage lasted ${elapsed}`;
   const intro = `<p style="margin:0 0 8px"><strong>${escapeHtml(what)}.</strong> Its own monitor and downtime alerts have taken over again.</p>
 <p style="margin:0;color:#6b7280;font-size:13px">Problem from ${escapeHtml(fmtTime(incident.since, tz))} to ${escapeHtml(fmtTime(now, tz))} (${elapsed}).</p>`;
-  const html = layout({ title: subject, intro, bodyHtml: "", footer: `Sent by the WebInsight watchdog running on GitHub Actions.${appUrl ? ` WebInsight: ${escapeHtml(appUrl)}` : ""}` });
+  const html = layout({ title: subject, intro, bodyHtml: "", footer: `Sent by the WebInsight watchdog, which runs outside the WebInsight server.${appUrl ? ` WebInsight: ${escapeHtml(appUrl)}` : ""}` });
   const text = `${subject}\n\n${what}. Its own monitor and downtime alerts have taken over again.\nProblem from ${fmtTime(incident.since, tz)} to ${fmtTime(now, tz)} (${elapsed}).`;
   return { subject, html, text };
 }
@@ -643,9 +656,33 @@ function saveState(file, state) {
 
 // --- Main -------------------------------------------------------------------
 
-async function main() {
+/** Parse a simple KEY=VALUE env file (comments, blank lines and quotes allowed). Pure. */
+export function parseEnvFile(text) {
+  const out = {};
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const m = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!m) continue;
+    let v = m[2].trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+    out[m[1]] = v;
+  }
+  return out;
+}
+
+/** Value of a "--name value" / "--name=value" flag, or undefined. */
+function flagValue(argv, name) {
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === name) return argv[i + 1];
+    if (argv[i].startsWith(`${name}=`)) return argv[i].slice(name.length + 1);
+  }
+  return undefined;
+}
+
+async function main(argv = process.argv.slice(2)) {
   const env = process.env;
-  const args = new Set(process.argv.slice(2));
+  const args = new Set(argv);
   const dryRun = args.has("--dry-run");
   const appUrl = (env.WATCHDOG_APP_URL ?? "").trim();
   const secret = (env.WATCHDOG_SECRET ?? "").trim();
@@ -653,15 +690,21 @@ async function main() {
   const slowMs = env.WATCHDOG_SLOW_MS === undefined || env.WATCHDOG_SLOW_MS === "" ? 8000 : Number(env.WATCHDOG_SLOW_MS) || 0;
   const staleMs = Math.max(5, Number(env.WATCHDOG_STALE_MINUTES) || 20) * 60_000;
   const reminderMs = Math.max(1, Number(env.WATCHDOG_REMINDER_HOURS) || 6) * 3_600_000;
+  const minUpdateMs = (env.WATCHDOG_MIN_UPDATE_MINUTES === undefined || env.WATCHDOG_MIN_UPDATE_MINUTES === "" ? 5 : Math.max(0, Number(env.WATCHDOG_MIN_UPDATE_MINUTES) || 0)) * 60_000;
+  const appAttempts = Math.max(1, Number(env.WATCHDOG_APP_ATTEMPTS) || 3);
+  const appRetryMs = (env.WATCHDOG_APP_RETRY_SECONDS === undefined || env.WATCHDOG_APP_RETRY_SECONDS === "" ? 20 : Math.max(0, Number(env.WATCHDOG_APP_RETRY_SECONDS) || 0)) * 1000;
+  const appTimeoutMs = Math.max(3, Number(env.WATCHDOG_APP_TIMEOUT_SECONDS) || 20) * 1000;
+  PROBE_TIMEOUT_MS = Math.max(3, Number(env.WATCHDOG_PROBE_TIMEOUT_SECONDS) || 10) * 1000;
+  SITE_RETRY_DELAY_MS = (env.WATCHDOG_SITE_RETRY_SECONDS === undefined || env.WATCHDOG_SITE_RETRY_SECONDS === "" ? 5 : Math.max(0, Number(env.WATCHDOG_SITE_RETRY_SECONDS) || 0)) * 1000;
 
   const state = loadState(stateFile);
 
   if (args.has("--test-email")) {
     const to = mergeRecipients(parseList(env.WATCHDOG_RECIPIENTS));
-    if (!to.length) throw new Error("No recipients: set the WATCHDOG_RECIPIENTS secret in GitHub.");
+    if (!to.length) throw new Error("No recipients: set WATCHDOG_RECIPIENTS.");
     const subject = "✅ WebInsight watchdog test email";
     const r = await sendEmail(
-      { to, subject, text: "The WebInsight watchdog can send email. You will be alerted here if WebInsight goes down.", html: layout({ title: subject, intro: "<p>The WebInsight watchdog can send email. You will be alerted here if WebInsight goes down.</p>", bodyHtml: "", footer: "Sent by the WebInsight watchdog running on GitHub Actions." }) },
+      { to, subject, text: "The WebInsight watchdog can send email. You will be alerted here if WebInsight goes down.", html: layout({ title: subject, intro: "<p>The WebInsight watchdog can send email. You will be alerted here if WebInsight goes down.</p>", bodyHtml: "", footer: "Sent by the WebInsight watchdog, which runs outside the WebInsight server." }) },
       env,
       dryRun,
     );
@@ -672,7 +715,7 @@ async function main() {
 
   if (!appUrl || !secret) throw new Error("WATCHDOG_APP_URL and WATCHDOG_SECRET must be set.");
 
-  const health = await fetchSnapshot(appUrl, secret);
+  const health = await fetchSnapshot(appUrl, secret, appAttempts, appRetryMs, appTimeoutMs);
   if (health.status === "config_error") {
     console.error(`[watchdog] configuration problem: ${health.reason}`);
     process.exitCode = 1; // red run -> GitHub notifies; no outage email
@@ -697,7 +740,7 @@ async function main() {
 
   const snap = state.snapshot;
   const tz = snap?.timezone || "Asia/Kolkata";
-  // Only the addresses configured in GitHub — never the WebInsight Settings recipients.
+  // Only WATCHDOG_RECIPIENTS — never the WebInsight Settings recipients.
   const recipients = mergeRecipients(parseList(env.WATCHDOG_RECIPIENTS));
 
   // Only check sites when stepping in — while WebInsight is healthy its own monitor does it.
@@ -717,7 +760,7 @@ async function main() {
   }
 
   const now = new Date();
-  const { email, incident } = decide(state.incident, { kind, reason, problems }, now, { reminderMs });
+  const { email, incident } = decide(state.incident, { kind, reason, problems }, now, { reminderMs, minUpdateMs });
 
   if (!email) {
     state.incident = incident;
@@ -728,7 +771,7 @@ async function main() {
 
   if (!recipients.length) {
     saveState(stateFile, state); // keep the new snapshot; retry the email next run
-    console.error("[watchdog] would email but there are no recipients (set the WATCHDOG_RECIPIENTS secret in GitHub).");
+    console.error("[watchdog] would email but there are no recipients (set WATCHDOG_RECIPIENTS).");
     process.exitCode = 1;
     return;
   }
@@ -750,8 +793,37 @@ async function main() {
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (isMain) {
-  main().catch((e) => {
-    console.error(`[watchdog] fatal: ${e?.message || e}`);
-    process.exit(1);
-  });
+  const argv = process.argv.slice(2);
+  // --env-file <path>: load settings from a KEY=VALUE file (values already in the
+  // environment win), for running on a server instead of GitHub Actions.
+  const envFile = flagValue(argv, "--env-file");
+  if (envFile) {
+    const vars = parseEnvFile(fs.readFileSync(envFile, "utf8"));
+    for (const [k, v] of Object.entries(vars)) if (process.env[k] === undefined) process.env[k] = v;
+  }
+  // --loop <seconds>: run forever, one check every N seconds (for pm2 / systemd).
+  const loopSeconds = Number(flagValue(argv, "--loop"));
+  if (loopSeconds > 0) {
+    if (!(process.env.WATCHDOG_APP_URL ?? "").trim() || !(process.env.WATCHDOG_SECRET ?? "").trim()) {
+      console.error("[watchdog] fatal: WATCHDOG_APP_URL and WATCHDOG_SECRET must be set.");
+      process.exit(1);
+    }
+    const intervalMs = Math.max(15, loopSeconds) * 1000;
+    console.log(`[watchdog] loop mode: checking every ${intervalMs / 1000}s.`);
+    for (;;) {
+      const started = Date.now();
+      process.exitCode = 0;
+      try {
+        await main(argv);
+      } catch (e) {
+        console.error(`[watchdog] run failed: ${e?.message || e}`);
+      }
+      await sleep(Math.max(1000, intervalMs - (Date.now() - started)));
+    }
+  } else {
+    main(argv).catch((e) => {
+      console.error(`[watchdog] fatal: ${e?.message || e}`);
+      process.exit(1);
+    });
+  }
 }

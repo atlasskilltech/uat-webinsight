@@ -198,3 +198,21 @@ describe("watchdog: SMTP email", () => {
     }
   });
 });
+
+describe("watchdog: server mode helpers", () => {
+  it("parses a KEY=VALUE env file", () => {
+    const vars = wd.parseEnvFile('# comment\n\nWATCHDOG_APP_URL=https://x.example\nSMTP_PASS="abcd efgh"\nexport A=\'1\'\nnot a line\n');
+    expect(vars).toEqual({ WATCHDOG_APP_URL: "https://x.example", SMTP_PASS: "abcd efgh", A: "1" });
+  });
+
+  it("holds update emails until the minimum gap has passed", () => {
+    const opts = { reminderMs: 6 * 3_600_000, minUpdateMs: 5 * 60_000 };
+    const p = (host: string) => ({ host, state: "down", name: host, environment: "production", reason: "x" });
+    const first = wd.decide(null, { kind: "app_down", reason: "d", problems: [p("a.com")] }, t0, opts);
+    const changedObs = { kind: "app_down", reason: "d", problems: [p("a.com"), p("b.com")] };
+    const early = wd.decide(first.incident, changedObs, later(2), opts);
+    expect(early.email).toBeNull();
+    expect(early.incident.signature).toBe(first.incident.signature);
+    expect(wd.decide(early.incident, changedObs, later(5), opts).email).toBe("changed");
+  });
+});
