@@ -56,6 +56,12 @@ jobs:
           EMAIL_API_KEY: ${{ secrets.EMAIL_API_KEY }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           EMAIL_FROM_NAME: ${{ vars.WATCHDOG_EMAIL_FROM_NAME }}
+          # Gmail / SMTP (used whenever SMTP_USER + SMTP_PASS are set).
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SMTP_HOST: ${{ vars.SMTP_HOST }}
+          SMTP_PORT: ${{ vars.SMTP_PORT }}
+          SMTP_FROM: ${{ vars.SMTP_FROM }}
           WATCHDOG_RECIPIENTS: ${{ secrets.WATCHDOG_RECIPIENTS }}
           WATCHDOG_SITES: ${{ vars.WATCHDOG_SITES }}
           WATCHDOG_SLOW_MS: ${{ vars.WATCHDOG_SLOW_MS }}
